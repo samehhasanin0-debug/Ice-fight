@@ -1,0 +1,8 @@
+{
+  "appId": "com.siraa.alhayah",
+  "appName": "صراع الحياة",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

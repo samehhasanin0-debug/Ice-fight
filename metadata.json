@@ -1,0 +1,6 @@
+{
+  "name": "صراع الحياة",
+  "description": "لعبة بقاء ثلاثية الأبعاد في منطقة جليدية: ابنِ مأواك، قاتل الحيوانات المفترسة والعواصف، وسيطر على مآوي المنافسين.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
