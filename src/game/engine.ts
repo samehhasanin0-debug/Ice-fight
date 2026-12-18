@@ -467,7 +467,10 @@ export class ArcticSurvivalEngine {
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
+    this.renderer.setSize(
+      Math.max(1, this.container.clientWidth || window.innerWidth || 1280),
+      Math.max(1, this.container.clientHeight || window.innerHeight || 720)
+    );
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -492,8 +495,8 @@ export class ArcticSurvivalEngine {
       }
     }
 
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
     this.camera = new THREE.PerspectiveCamera(56, w / h, 0.08, 260);
     this.camera.position.set(8, 7.5, 16);
     this.scene.add(this.camera);
@@ -2153,8 +2156,8 @@ export class ArcticSurvivalEngine {
 
   private handleResize = (): void => {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
