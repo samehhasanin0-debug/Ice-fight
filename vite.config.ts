@@ -7,11 +7,18 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    base: './',
+    build: {
+      target: ['es2018', 'chrome80'],
+      cssTarget: 'chrome80',
+      sourcemap: false,
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: null,
         includeAssets: [
           'favicon.ico',
           'apple-touch-icon.png',

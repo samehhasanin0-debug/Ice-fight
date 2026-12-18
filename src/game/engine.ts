@@ -42,10 +42,12 @@ import {
   type Gender,
   type HudSnapshot,
   type MinimapEntity,
+  type MusicTrackId,
   type RemotePlayerMarker,
   type RemotePlayerState,
   type Resources,
   type RivalHudMarker,
+  type SoldierOrder,
   type ToolId,
   type Upgrades,
 } from './types';
@@ -122,9 +124,33 @@ interface DefenderSoldier {
   x: number;
   z: number;
   rotY: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  dead: boolean;
+  respawnTimer: number;
   patrolAngle: number;
   fireCooldown: number;
   animPhase: number;
+}
+
+interface EnemySoldier {
+  id: number;
+  rivalId: string;
+  rig: HumanRig;
+  x: number;
+  z: number;
+  homeX: number;
+  homeZ: number;
+  rotY: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  fireCooldown: number;
+  animPhase: number;
+  raiding: boolean;
+  dead: boolean;
+  damage: number;
 }
 
 interface DefenseTurret {
@@ -139,6 +165,7 @@ interface DefenseTurret {
 interface Bullet {
   active: boolean;
   fromPlayer: boolean;
+  fromEnemy: boolean;
   x: number;
   y: number;
   z: number;
@@ -213,6 +240,7 @@ export class ArcticSurvivalEngine {
   private cb: EngineCallbacks;
 
   private isSoftwareGl = false;
+  private isMobileGpu = false;
   private renderer!: THREE.WebGLRenderer;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
@@ -239,6 +267,7 @@ export class ArcticSurvivalEngine {
     uSunColor: { value: THREE.Color };
     uSunDir: { value: THREE.Vector3 };
     uStorm: { value: number };
+    uTime: { value: number };
   };
   private fpGroup = new THREE.Group();
   private fpToolHolder = new THREE.Group();
@@ -251,7 +280,7 @@ export class ArcticSurvivalEngine {
 
   private bulletMesh!: THREE.InstancedMesh;
   private bullets: Bullet[] = [];
-  private readonly MAX_BULLETS = 80;
+  private readonly MAX_BULLETS = 96;
 
   // Game state
   private phase: GamePhase = 'title';
@@ -276,9 +305,13 @@ export class ArcticSurvivalEngine {
   private wallBuilt = false;
   private wallHp = 0;
   private readonly wallMaxHp = DEFENSE_PRICES.wallMaxHp;
+  private soldierOrder: SoldierOrder = 'defend';
   private soldiers: DefenderSoldier[] = [];
+  private enemySoldiers: EnemySoldier[] = [];
   private turrets: DefenseTurret[] = [];
   private remotePeers = new Map<string, RemotePeerEntry>();
+  private raidTimer = 26;
+  private smokeTimer = 0;
 
   private kills = 0;
   private capturedThisLevel = 0;
@@ -379,32 +412,58 @@ export class ArcticSurvivalEngine {
     this.scheduleNextFrame();
   }
 
-  private detectSoftwareWebGL(): boolean {
+  private detectGpuProfile(): { software: boolean; mobile: boolean } {
+    const ua = navigator.userAgent || '';
+    const isAndroidOrMobile = /Android|iPhone|iPad|iPod|Mobile|EMUI|HUAWEI/i.test(ua);
     try {
       const probe = document.createElement('canvas');
-      const gl = probe.getContext('webgl2');
-      if (!gl) return true;
+      const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+      if (!gl) return { software: true, mobile: isAndroidOrMobile };
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
       const gpu = String(gl.getParameter(param) || '');
       gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      const software = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      const mobile =
+        isAndroidOrMobile || /Mali|Kirin|Adreno|PowerVR|Apple GPU/i.test(gpu);
+      return { software, mobile };
     } catch {
-      return true;
+      return { software: true, mobile: isAndroidOrMobile };
     }
   }
 
   private initRenderer(): void {
-    this.isSoftwareGl = this.detectSoftwareWebGL();
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    const profile = this.detectGpuProfile();
+    this.isSoftwareGl = profile.software;
+    this.isMobileGpu = profile.mobile;
+
+    // Safe WebGL init with explicit fallback for older Android 10 / Huawei WebView
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl && !this.isMobileGpu,
+        powerPreference: this.isMobileGpu ? 'default' : 'high-performance',
+        failIfMajorPerformanceCaveat: false,
+      });
+    } catch {
+      const fallbackCanvas = document.createElement('canvas');
+      const ctx = fallbackCanvas.getContext('webgl') || fallbackCanvas.getContext('experimental-webgl');
+      if (!ctx) throw new Error('WebGL غير مدعوم على هذا المتصفح');
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: fallbackCanvas,
+        context: ctx as WebGLRenderingContext,
+        antialias: false,
+      });
+    }
+
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
+      this.isSoftwareGl
+        ? 1
+        : this.isMobileGpu
+        ? Math.min(window.devicePixelRatio || 1, 1.5)
+        : Math.min(window.devicePixelRatio || 1, 2)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -419,12 +478,19 @@ export class ArcticSurvivalEngine {
   private initScene(): void {
     this.scene = new THREE.Scene();
     this.scene.background = this.currentSky.clone();
-    this.fog = new THREE.FogExp2(this.currentSky.getHex(), 0.0085);
+    this.fog = new THREE.FogExp2(this.currentSky.getHex(), 0.0082);
     this.scene.fog = this.fog;
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Guard PMREMGenerator so older Mali-G51 / Android 10 WebViews never fail during boot
+    if (!this.isSoftwareGl) {
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+      } catch {
+        // Safe fallback using hemisphere + directional lighting only
+      }
+    }
 
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -433,38 +499,39 @@ export class ArcticSurvivalEngine {
     this.scene.add(this.camera);
 
     // Cool glacier blue sky vs snow bounce creates crisp shadow color contrast
-    this.hemiLight = new THREE.HemisphereLight(0x8ab8e6, 0x4e6782, 0.62);
+    this.hemiLight = new THREE.HemisphereLight(0x90c0ec, 0x4c6684, 0.68);
     this.scene.add(this.hemiLight);
 
     // Warm golden low-angle arctic sun key casting prominent crisp shadows
     this.sunLight = new THREE.DirectionalLight(0xffdfa8, 2.35);
     this.sunLight.position.set(32, 24, 18);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.radius = 2.6;
+    const shadowSize = this.isMobileGpu ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.width = shadowSize;
+    this.sunLight.shadow.mapSize.height = shadowSize;
+    this.sunLight.shadow.radius = this.isMobileGpu ? 2.0 : 2.6;
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 115;
-    const d = 32;
+    const d = this.isMobileGpu ? 28 : 32;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.028;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rim = new THREE.DirectionalLight(0x93c5fd, 0.58);
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.6);
     rim.position.set(-28, 16, -32);
     this.scene.add(rim);
 
     this.muzzleLight = new THREE.PointLight(0xfde047, 0, 12, 2);
     this.scene.add(this.muzzleLight);
 
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = this.isMobileGpu ? 4 : this.renderer.capabilities.getMaxAnisotropy();
     this.tex = createProceduralTextures(maxAniso);
-    this.mats = createMaterialLibrary(this.tex, this.isSoftwareGl);
+    this.mats = createMaterialLibrary(this.tex, this.isSoftwareGl || this.isMobileGpu);
 
     this.scene.add(this.worldGroup);
     this.scene.add(this.dynamicGroup);
@@ -474,11 +541,12 @@ export class ArcticSurvivalEngine {
 
   private buildSkyDome(): void {
     this.skyUniforms = {
-      uZenithColor: { value: new THREE.Color(0x1f4f85) },
-      uHorizonColor: { value: new THREE.Color(0xcfe4f6) },
+      uZenithColor: { value: new THREE.Color(0x163d6e) },
+      uHorizonColor: { value: new THREE.Color(0xcce2f6) },
       uSunColor: { value: new THREE.Color(0xffe6b3) },
       uSunDir: { value: new THREE.Vector3(32, 24, 18).normalize() },
       uStorm: { value: 0 },
+      uTime: { value: 0 },
     };
     const skyMat = new THREE.ShaderMaterial({
       uniforms: this.skyUniforms,
@@ -499,21 +567,40 @@ export class ArcticSurvivalEngine {
         uniform vec3 uSunColor;
         uniform vec3 uSunDir;
         uniform float uStorm;
+        uniform float uTime;
         varying vec3 vWorldDir;
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
-          vec3 clearCol = mix(uHorizonColor, uZenithColor, pow(h, 0.58));
-          vec3 stormCol = mix(vec3(0.46, 0.54, 0.63), vec3(0.24, 0.30, 0.38), pow(h, 0.65));
+          vec3 clearCol = mix(uHorizonColor, uZenithColor, pow(h, 0.54));
+          vec3 stormCol = mix(vec3(0.42, 0.50, 0.59), vec3(0.20, 0.26, 0.34), pow(h, 0.65));
           vec3 col = mix(clearCol, stormCol, uStorm);
+
+          // Procedural drifting arctic cloud bands
+          if (h > 0.04) {
+            vec2 uv = dir.xz / (h + 0.28);
+            float c1 = sin(uv.x * 2.2 + uTime * 0.05) * cos(uv.y * 2.6 - uTime * 0.03);
+            float c2 = sin(uv.x * 5.0 - uv.y * 3.1 + uTime * 0.07) * 0.5;
+            float cloud = smoothstep(0.18, 0.85, c1 + c2) * smoothstep(0.04, 0.25, h) * (1.0 - smoothstep(0.75, 1.0, h));
+            vec3 cloudCol = mix(vec3(0.95, 0.97, 1.0), vec3(0.62, 0.69, 0.77), uStorm);
+            col = mix(col, cloudCol, cloud * (0.28 + uStorm * 0.22));
+          }
+
+          // Subtle polar aurora shimmer high in clear twilight sky
+          float auroraBand = smoothstep(0.18, 0.45, h) * (1.0 - smoothstep(0.48, 0.82, h));
+          float wave = sin(dir.x * 5.5 + uTime * 0.22) * sin(dir.z * 4.0 - uTime * 0.16);
+          float aurora = auroraBand * smoothstep(0.25, 0.92, wave) * (1.0 - uStorm);
+          col += mix(vec3(0.08, 0.85, 0.62), vec3(0.22, 0.58, 0.95), h) * aurora * 0.18;
+
+          // Warm low-angle sun disc + atmospheric scattering halo
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float halo = pow(sunDot, 10.0) * 0.35 + pow(sunDot, 180.0) * 1.15;
-          col += uSunColor * halo * (1.0 - uStorm * 0.82);
+          float halo = pow(sunDot, 10.0) * 0.36 + pow(sunDot, 190.0) * 1.2;
+          col += uSunColor * halo * (1.0 - uStorm * 0.84);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(195, 32, 20), skyMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(195, 28, 18), skyMat);
     this.skyDome.frustumCulled = false;
     this.scene.add(this.skyDome);
   }
@@ -733,6 +820,7 @@ export class ArcticSurvivalEngine {
       this.bullets.push({
         active: false,
         fromPlayer: false,
+        fromEnemy: false,
         x: 0,
         y: -100,
         z: 0,
@@ -763,7 +851,8 @@ export class ArcticSurvivalEngine {
     speed: number,
     damage: number,
     colorHex: number,
-    fromPlayer: boolean
+    fromPlayer: boolean,
+    fromEnemy = false
   ): void {
     const len = Math.max(0.01, Math.hypot(dirX, dirZ));
     const nx = dirX / len;
@@ -773,6 +862,7 @@ export class ArcticSurvivalEngine {
       if (!b.active) {
         b.active = true;
         b.fromPlayer = fromPlayer;
+        b.fromEnemy = fromEnemy;
         b.x = x;
         b.y = y;
         b.z = z;
@@ -780,7 +870,7 @@ export class ArcticSurvivalEngine {
         b.vy = 0;
         b.vz = nz * speed;
         b.damage = damage;
-        b.life = 0.85;
+        b.life = 0.9;
         b.color.setHex(colorHex);
         break;
       }
@@ -877,9 +967,9 @@ export class ArcticSurvivalEngine {
   }
 
   private spawnSoldierMesh(index: number): void {
-    const ang = (index / 3) * Math.PI * 2 + 0.5;
-    const x = Math.cos(ang) * 5.6;
-    const z = Math.sin(ang) * 5.6;
+    const ang = (index / Math.max(1, DEFENSE_PRICES.maxSoldiers)) * Math.PI * 2 + 0.4;
+    const x = Math.cos(ang) * 5.8;
+    const z = Math.sin(ang) * 5.8;
     const rig = buildHumanCharacter(this.mats, index % 2 === 0 ? 'male' : 'female', 0x166534, false);
     rig.setTool('rifle');
     rig.root.position.set(x, groundHeightAt(x, z), z);
@@ -890,8 +980,13 @@ export class ArcticSurvivalEngine {
       x,
       z,
       rotY: 0,
+      hp: 105,
+      maxHp: 105,
+      hitFlash: 0,
+      dead: false,
+      respawnTimer: 0,
       patrolAngle: ang,
-      fireCooldown: 0.4,
+      fireCooldown: 0.35,
       animPhase: Math.random() * 5,
     });
   }
@@ -952,17 +1047,19 @@ export class ArcticSurvivalEngine {
     this.nodes = [];
     this.enemies = [];
     this.rivals = [];
+    this.enemySoldiers = [];
     this.callouts = [];
   }
 
   private populateLevelWorld(level: number): void {
     this.clearDynamicEntities();
     const goal = getLevelGoal(level);
+    this.raidTimer = goal.raidIntervalSec;
 
     for (let i = 0; i < goal.rivalsCount; i++) {
       const plot = RIVAL_PLOTS[i % RIVAL_PLOTS.length];
       const info = DEFAULT_RIVAL_NAMES[(i + level - 1) % DEFAULT_RIVAL_NAMES.length];
-      const rivalStage = Math.min(5, Math.max(2, 1 + Math.ceil((level + i) * 0.7)));
+      const rivalStage = Math.min(5, Math.max(2, 1 + Math.ceil((level + i) * 0.85)));
       const shelterRig = buildShelterStructure(this.mats, info.banner, false);
       shelterRig.root.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
       shelterRig.root.rotation.y = Math.atan2(-plot.x, -plot.z);
@@ -972,15 +1069,16 @@ export class ArcticSurvivalEngine {
       const guardX = plot.x + (plot.x > 0 ? -4.2 : 4.2);
       const guardZ = plot.z + (plot.z > 0 ? -4.2 : 4.2);
       const guardRig = buildHumanCharacter(this.mats, info.gender, info.banner, true);
-      guardRig.setTool('spear');
+      guardRig.setTool('rifle');
       guardRig.root.position.set(guardX, groundHeightAt(guardX, guardZ), guardZ);
       this.dynamicGroup.add(guardRig.root);
 
-      const maxBaseHp = 90 + level * 35 + rivalStage * 18;
-      const guardMaxHp = 55 + level * 22;
+      const maxBaseHp = 125 + level * 48 + rivalStage * 22;
+      const guardMaxHp = 75 + level * 28;
+      const rivalId = `rival_${level}_${i}`;
 
       this.rivals.push({
-        id: `rival_${level}_${i}`,
+        id: rivalId,
         name: info.name,
         gender: info.gender,
         x: plot.x,
@@ -1005,6 +1103,36 @@ export class ArcticSurvivalEngine {
         guardAnimPhase: Math.random() * 6,
         bannerColor: info.banner,
       });
+
+      // Spawn rival faction enemy soldiers armed with rifles to battle player & player's soldiers!
+      for (let s = 0; s < goal.enemySoldiersPerBase; s++) {
+        const sang = (s / Math.max(1, goal.enemySoldiersPerBase)) * Math.PI * 2 + i;
+        const sx = plot.x + Math.cos(sang) * 6.4;
+        const sz = plot.z + Math.sin(sang) * 6.4;
+        const sRig = buildHumanCharacter(this.mats, s % 2 === 0 ? 'male' : 'female', info.banner, true);
+        sRig.setTool(level >= 3 && s === 0 ? 'lmg' : 'rifle');
+        sRig.root.position.set(sx, groundHeightAt(sx, sz), sz);
+        this.dynamicGroup.add(sRig.root);
+        const sHp = 58 + level * 18;
+        this.enemySoldiers.push({
+          id: this.nextId++,
+          rivalId,
+          rig: sRig,
+          x: sx,
+          z: sz,
+          homeX: plot.x,
+          homeZ: plot.z,
+          rotY: Math.atan2(-sx, -sz),
+          hp: sHp,
+          maxHp: sHp,
+          hitFlash: 0,
+          fireCooldown: 0.7 + Math.random() * 0.8,
+          animPhase: Math.random() * 5,
+          raiding: false,
+          dead: false,
+          damage: 6 + level * 2.2,
+        });
+      }
     }
 
     const isClearOfPlots = (x: number, z: number, minPad = 9.0): boolean => {
@@ -1367,6 +1495,30 @@ export class ArcticSurvivalEngine {
     this.emitHud();
   }
 
+  public cycleMusicTrack(): void {
+    const next = audio.cycleMusicTrack();
+    const names: Record<MusicTrackId, string> = {
+      explore: 'موسيقى: القطب الهادئ',
+      combat: 'موسيقى: معركة الجنود',
+      storm: 'موسيقى: غضب العاصفة',
+      assault: 'موسيقى: زحف الحرب الملحمي',
+    };
+    this.showToast(names[next]);
+    this.emitHud();
+  }
+
+  public toggleSoldierOrder(): void {
+    audio.unlock();
+    this.soldierOrder = this.soldierOrder === 'defend' ? 'assault' : 'defend';
+    audio.playWarHorn();
+    this.showToast(
+      this.soldierOrder === 'assault'
+        ? 'أمر الجنود: هجوم شامل على الأعداء والمآوي!'
+        : 'أمر الجنود: دفاع وتأمين محيط المأوى'
+    );
+    this.emitHud();
+  }
+
   public eatRation(): void {
     if (this.phase !== 'playing') return;
     if (this.resources.rations <= 0) {
@@ -1565,6 +1717,15 @@ export class ArcticSurvivalEngine {
       let bestDist = tool.range;
       let aimX = dirX;
       let aimZ = dirZ;
+      for (const es of this.enemySoldiers) {
+        if (es.dead) continue;
+        const d = Math.hypot(es.x - this.playerX, es.z - this.playerZ);
+        if (d < bestDist) {
+          bestDist = d;
+          aimX = es.x - this.playerX;
+          aimZ = es.z - this.playerZ;
+        }
+      }
       for (const e of this.enemies) {
         if (e.dead) continue;
         const d = Math.hypot(e.x - this.playerX, e.z - this.playerZ);
@@ -1648,6 +1809,20 @@ export class ArcticSurvivalEngine {
         const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.01, dist);
         if (dot > -0.25 || dist < 1.8) {
           this.damageEnemy(enemy, damage);
+          didHit = true;
+        }
+      }
+    }
+
+    for (const es of this.enemySoldiers) {
+      if (es.dead) continue;
+      const dx = es.x - this.playerX;
+      const dz = es.z - this.playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= hitRange + 0.95) {
+        const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.01, dist);
+        if (dot > -0.25 || dist < 1.8) {
+          this.damageEnemySoldier(es, damage);
           didHit = true;
         }
       }
@@ -1811,6 +1986,13 @@ export class ArcticSurvivalEngine {
     rival.hp = rival.maxHp;
     rival.guardAlive = false;
     if (rival.guardRig) rival.guardRig.root.visible = false;
+    for (const es of this.enemySoldiers) {
+      if (es.rivalId === rival.id && !es.dead) {
+        es.dead = true;
+        es.raiding = false;
+        es.rig.root.visible = false;
+      }
+    }
     rival.shelterRig.bannerMat.color.setHex(0x10b981);
     rival.shelterRig.applyStage(Math.max(4, rival.stage));
 
@@ -2132,11 +2314,29 @@ export class ArcticSurvivalEngine {
       if (this.muzzleTimer <= 0) this.muzzleLight.intensity = 0;
     }
 
+    if (this.skyUniforms) this.skyUniforms.uTime.value = this.elapsedTime;
+
+    // Gentle rising campfire embers & chimney smoke puffs for realistic life
+    this.smokeTimer -= dt;
+    if (this.smokeTimer <= 0) {
+      this.smokeTimer = 0.28;
+      if (this.homeShelter && this.shelterStage >= 4) {
+        this.spawnParticles(HOME_PLOT.x, 1.1, HOME_PLOT.z + 3.95, 0xfb923c, 1, 0.7, -1.6, 0.45);
+        this.spawnParticles(HOME_PLOT.x + 1.35, 5.05, HOME_PLOT.z - 1.05, 0xe2e8f0, 1, 0.65, -0.75, 1.15);
+      }
+      for (const r of this.rivals) {
+        if (r.stage >= 3 && Math.hypot(r.x - this.playerX, r.z - this.playerZ) < 38) {
+          this.spawnParticles(r.x, 4.9, r.z, 0xcbd5e1, 1, 0.55, -0.7, 1.05);
+        }
+      }
+    }
+
     if (this.phase === 'title') {
       this.playerRig.bodyPivot.position.y = Math.sin(this.elapsedTime * 2.1) * 0.02;
       this.playerRig.rightArm.rotation.x = -0.35 + Math.sin(this.elapsedTime * 1.4) * 0.05;
       audio.updateWind(0.15, true);
       audio.setMusicIntensity(0.32);
+      audio.setAutoTrack('explore');
       return;
     }
 
@@ -2151,17 +2351,44 @@ export class ArcticSurvivalEngine {
       if (this.toastTimer <= 0) this.toastText = null;
     }
 
-    // Dynamic music intensity rises during blizzard or nearby enemy danger
-    const anyCloseEnemy = this.enemies.some(
-      (e) => !e.dead && Math.hypot(e.x - this.playerX, e.z - this.playerZ) < 16
-    );
-    audio.setMusicIntensity(this.isBlizzard ? 0.92 : anyCloseEnemy ? 0.78 : 0.45);
-
+    // Periodic Rival Soldier Raid Wave toward player's shelter/wall!
     const goal = getLevelGoal(this.level);
+    this.raidTimer -= dt;
+    if (this.raidTimer <= 0) {
+      this.raidTimer = goal.raidIntervalSec;
+      const liveRivalSoldiers = this.enemySoldiers.filter((es) => !es.dead && !es.raiding);
+      if (liveRivalSoldiers.length > 0) {
+        const raiders = liveRivalSoldiers.slice(0, Math.min(2 + Math.floor(this.level / 2), liveRivalSoldiers.length));
+        raiders.forEach((es) => {
+          es.raiding = true;
+        });
+        audio.playWarHorn();
+        this.showToast(`تنبيه! ${raiders.length} من جنود العدو يشنون هجوماً على مأواك!`);
+      }
+    }
+
+    // Dynamic music theme switching based on live battle/storm/raid state
+    const anyCloseEnemy =
+      this.enemies.some((e) => !e.dead && Math.hypot(e.x - this.playerX, e.z - this.playerZ) < 18) ||
+      this.enemySoldiers.some((es) => !es.dead && (es.raiding || Math.hypot(es.x - this.playerX, es.z - this.playerZ) < 22));
+    if (this.isBlizzard) {
+      audio.setAutoTrack('storm');
+      audio.setMusicIntensity(0.92);
+    } else if (this.soldierOrder === 'assault' && this.enemySoldiers.some((es) => !es.dead)) {
+      audio.setAutoTrack('assault');
+      audio.setMusicIntensity(0.9);
+    } else if (anyCloseEnemy) {
+      audio.setAutoTrack('combat');
+      audio.setMusicIntensity(0.82);
+    } else {
+      audio.setAutoTrack('explore');
+      audio.setMusicIntensity(0.42);
+    }
+
     this.stormCycleTimer -= dt * goal.blizzardFrequency;
     if (this.stormCycleTimer <= 0) {
       this.isBlizzard = !this.isBlizzard;
-      this.stormCycleTimer = this.isBlizzard ? 14 + Math.random() * 6 : 22 + Math.random() * 8;
+      this.stormCycleTimer = this.isBlizzard ? 14 + Math.random() * 6 : 20 + Math.random() * 8;
       this.showToast(
         this.isBlizzard
           ? 'عاصفة جليدية تقترب! احتمِ بمأواك أو موقد التدفئة'
@@ -2173,7 +2400,7 @@ export class ArcticSurvivalEngine {
     this.currentSky.copy(this.clearSky).lerp(this.stormSky, this.blizzardIntensity);
     (this.scene.background as THREE.Color).copy(this.currentSky);
     this.fog.color.copy(this.currentSky);
-    this.fog.density = THREE.MathUtils.lerp(0.0085, 0.025, this.blizzardIntensity);
+    this.fog.density = THREE.MathUtils.lerp(0.0082, 0.024, this.blizzardIntensity);
     this.sunLight.intensity = THREE.MathUtils.lerp(2.35, 0.72, this.blizzardIntensity);
     if (this.skyUniforms) this.skyUniforms.uStorm.value = this.blizzardIntensity;
 
@@ -2304,6 +2531,7 @@ export class ArcticSurvivalEngine {
     this.updateEnemies(dt);
     this.updateRivals(dt);
     this.updateSoldiers(dt);
+    this.updateEnemySoldiers(dt);
     this.updateTurrets(dt);
 
     for (let i = this.callouts.length - 1; i >= 0; i--) {
@@ -2316,53 +2544,143 @@ export class ArcticSurvivalEngine {
     if (this.shakeTimer > 0) this.shakeTimer -= dt;
   }
 
+  private damageEnemySoldier(es: EnemySoldier, amount: number): void {
+    es.hp -= amount;
+    es.hitFlash = 0.14;
+    this.spawnParticles(es.x, 1.35, es.z, 0xef4444, es.hp <= 0 ? 14 : 4, 3.8);
+    if (es.hp <= 0 && !es.dead) {
+      es.dead = true;
+      es.rig.root.visible = false;
+      this.kills += 1;
+      this.coins += 30;
+      this.score += 120;
+      audio.playHit(true);
+      audio.playCoin();
+      this.addCallout('+120 · جندي', '#fde047', es.x, 2.3, es.z);
+      this.checkLevelCompletion();
+    }
+  }
+
+  private damageDefenderSoldier(s: DefenderSoldier, amount: number): void {
+    if (s.dead) return;
+    s.hp -= amount;
+    s.hitFlash = 0.14;
+    this.spawnParticles(s.x, 1.3, s.z, 0xf87171, 4, 3.2);
+    if (s.hp <= 0) {
+      s.dead = true;
+      s.respawnTimer = 14;
+      s.rig.root.visible = false;
+      this.showToast('سقط أحد جنودك — سيعود للتمركز بعد قليل');
+    }
+  }
+
   private updateSoldiers(dt: number): void {
+    const assault = this.soldierOrder === 'assault';
+
     for (const s of this.soldiers) {
+      if (s.dead) {
+        s.respawnTimer -= dt;
+        if (s.respawnTimer <= 0) {
+          s.dead = false;
+          s.hp = s.maxHp;
+          s.x = HOME_PLOT.x + Math.cos(s.patrolAngle) * 5.8;
+          s.z = HOME_PLOT.z + Math.sin(s.patrolAngle) * 5.8;
+          s.rig.root.visible = true;
+        }
+        continue;
+      }
+      if (s.hitFlash > 0) {
+        s.hitFlash -= dt;
+        const em = s.hitFlash > 0 ? 0xff4444 : 0x000000;
+        s.rig.flashMaterials.forEach((m) => m.emissive.setHex(em));
+      }
       if (s.fireCooldown > 0) s.fireCooldown -= dt;
 
-      // Find closest threat within 22m
+      // Pick nearest combat target: enemy soldiers first in war, then rival guards, then animals
       let targetX = 0;
       let targetZ = 0;
-      let bestDist = 22;
+      let bestDist = assault ? 60 : 25;
       let hasTarget = false;
-      for (const e of this.enemies) {
-        if (e.dead) continue;
-        const d = Math.hypot(e.x - s.x, e.z - s.z);
+      let moveTarget = false;
+
+      for (const es of this.enemySoldiers) {
+        if (es.dead) continue;
+        const d = Math.hypot(es.x - s.x, es.z - s.z);
         if (d < bestDist) {
           bestDist = d;
-          targetX = e.x;
-          targetZ = e.z;
+          targetX = es.x;
+          targetZ = es.z;
           hasTarget = true;
+          moveTarget = true;
         }
       }
       for (const r of this.rivals) {
-        if (r.captured || !r.guardAlive) continue;
-        const d = Math.hypot(r.guardX - s.x, r.guardZ - s.z);
-        if (d < bestDist) {
-          bestDist = d;
-          targetX = r.guardX;
-          targetZ = r.guardZ;
-          hasTarget = true;
+        if (r.captured) continue;
+        if (r.guardAlive) {
+          const d = Math.hypot(r.guardX - s.x, r.guardZ - s.z);
+          if (d < bestDist) {
+            bestDist = d;
+            targetX = r.guardX;
+            targetZ = r.guardZ;
+            hasTarget = true;
+            moveTarget = true;
+          }
+        } else if (assault) {
+          const d = Math.hypot(r.x - s.x, r.z - s.z);
+          if (d < bestDist) {
+            bestDist = d;
+            targetX = r.x;
+            targetZ = r.z;
+            hasTarget = true;
+            moveTarget = true;
+          }
+        }
+      }
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        const d = Math.hypot(e.x - s.x, e.z - s.z);
+        if (d < (assault ? 22 : bestDist)) {
+          if (d < bestDist) {
+            bestDist = d;
+            targetX = e.x;
+            targetZ = e.z;
+            hasTarget = true;
+            moveTarget = true;
+          }
         }
       }
 
       if (hasTarget) {
         const dx = targetX - s.x;
         const dz = targetZ - s.z;
+        const dist = Math.hypot(dx, dz);
         s.rotY = Math.atan2(dx, dz);
         s.rig.rightArm.rotation.x = -1.28;
-        if (s.fireCooldown <= 0) {
-          s.fireCooldown = 0.65;
+
+        // In Assault mode, advance across the battlefield into firing range
+        if (assault && moveTarget && dist > 11.5) {
+          const spd = 4.6;
+          s.x += (dx / dist) * spd * dt;
+          s.z += (dz / dist) * spd * dt;
+          s.animPhase += dt * 9;
+          const sw = Math.sin(s.animPhase) * 0.48;
+          s.rig.leftLeg.rotation.x = sw;
+          s.rig.rightLeg.rotation.x = -sw;
+        }
+
+        if (dist <= 22 && s.fireCooldown <= 0) {
+          s.fireCooldown = 0.58;
           this.spawnBullet(
             s.x + Math.sin(s.rotY) * 0.9,
             groundHeightAt(s.x, s.z) + 1.35,
             s.z + Math.cos(s.rotY) * 0.9,
             dx,
             dz,
-            38,
-            18,
+            40,
+            20,
             0x4ade80,
-            true
+            true,
+            false
           );
           audio.playGunshot('soldier');
         }
@@ -2387,6 +2705,98 @@ export class ArcticSurvivalEngine {
     }
   }
 
+  private updateEnemySoldiers(dt: number): void {
+    const wallActive = this.wallBuilt && this.wallHp > 0;
+    const wallRadius = 7.4;
+
+    for (const es of this.enemySoldiers) {
+      if (es.dead) continue;
+      if (es.hitFlash > 0) {
+        es.hitFlash -= dt;
+        const em = es.hitFlash > 0 ? 0xffaa00 : 0x000000;
+        es.rig.flashMaterials.forEach((m) => m.emissive.setHex(em));
+      }
+      if (es.fireCooldown > 0) es.fireCooldown -= dt;
+
+      // Pick nearest opposing human target: friendly soldiers or player
+      let tx = this.playerX;
+      let tz = this.playerZ;
+      let bestDist = Math.hypot(this.playerX - es.x, this.playerZ - es.z);
+      let hasAggro = es.raiding || bestDist < 24;
+
+      for (const s of this.soldiers) {
+        if (s.dead) continue;
+        const d = Math.hypot(s.x - es.x, s.z - es.z);
+        if (d < bestDist || (!hasAggro && d < 24)) {
+          bestDist = d;
+          tx = s.x;
+          tz = s.z;
+          hasAggro = true;
+        }
+      }
+
+      if (hasAggro) {
+        const dx = tx - es.x;
+        const dz = tz - es.z;
+        const dist = Math.hypot(dx, dz);
+        es.rotY = Math.atan2(dx, dz);
+        es.rig.rightArm.rotation.x = -1.26;
+
+        // Raiders march toward player's home base/wall; defenders advance within base zone
+        const distFromHome = Math.hypot(es.x - HOME_PLOT.x, es.z - HOME_PLOT.z);
+        const stopAtWall = wallActive && distFromHome > wallRadius && distFromHome < wallRadius + 3.2;
+
+        if (!stopAtWall && dist > 10.5 && (es.raiding || Math.hypot(es.x - es.homeX, es.z - es.homeZ) < 16)) {
+          const spd = es.raiding ? 3.8 : 3.2;
+          es.x += (dx / dist) * spd * dt;
+          es.z += (dz / dist) * spd * dt;
+          es.animPhase += dt * 7.5;
+          const sw = Math.sin(es.animPhase) * 0.44;
+          es.rig.leftLeg.rotation.x = sw;
+          es.rig.rightLeg.rotation.x = -sw;
+        }
+
+        if (dist <= 20 && es.fireCooldown <= 0) {
+          es.fireCooldown = Math.max(0.75, 1.35 - this.level * 0.08) + Math.random() * 0.35;
+          this.spawnBullet(
+            es.x + Math.sin(es.rotY) * 0.9,
+            groundHeightAt(es.x, es.z) + 1.35,
+            es.z + Math.cos(es.rotY) * 0.9,
+            dx,
+            dz,
+            34,
+            es.damage,
+            0xf43f5e,
+            false,
+            true
+          );
+          audio.playGunshot('enemy');
+        }
+      } else {
+        // Patrol smoothly around their rival shelter
+        const ang = this.elapsedTime * 0.55 + es.id;
+        const px = es.homeX + Math.cos(ang) * 6.4;
+        const pz = es.homeZ + Math.sin(ang) * 6.4;
+        const dx = px - es.x;
+        const dz = pz - es.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.2) {
+          es.x += (dx / d) * 2.2 * dt;
+          es.z += (dz / d) * 2.2 * dt;
+          es.rotY = Math.atan2(dx, dz);
+          es.animPhase += dt * 5;
+          const sw = Math.sin(es.animPhase) * 0.35;
+          es.rig.leftLeg.rotation.x = sw;
+          es.rig.rightLeg.rotation.x = -sw;
+        }
+        es.rig.rightArm.rotation.x = -0.65;
+      }
+
+      es.rig.root.position.set(es.x, groundHeightAt(es.x, es.z), es.z);
+      es.rig.root.rotation.y = es.rotY;
+    }
+  }
+
   private updateTurrets(dt: number): void {
     for (const t of this.turrets) {
       if (t.fireCooldown > 0) t.fireCooldown -= dt;
@@ -2395,11 +2805,22 @@ export class ArcticSurvivalEngine {
         t.rig.muzzleFlash.visible = t.flashTimer > 0;
       }
 
-      let bestDist = 26;
+      let bestDist = 28;
       let tx = 0;
       let tz = 0;
       let found = false;
 
+      // Turrets prioritize raiding enemy soldiers first!
+      for (const es of this.enemySoldiers) {
+        if (es.dead) continue;
+        const d = Math.hypot(es.x - t.x, es.z - t.z);
+        if (d < bestDist) {
+          bestDist = d;
+          tx = es.x;
+          tz = es.z;
+          found = true;
+        }
+      }
       for (const e of this.enemies) {
         if (e.dead) continue;
         const d = Math.hypot(e.x - t.x, e.z - t.z);
@@ -2427,7 +2848,7 @@ export class ArcticSurvivalEngine {
         const ang = Math.atan2(dx, dz);
         t.rig.headPivot.rotation.y = ang;
         if (t.fireCooldown <= 0) {
-          t.fireCooldown = 0.28;
+          t.fireCooldown = 0.25;
           t.flashTimer = 0.06;
           t.rig.muzzleFlash.visible = true;
           this.spawnBullet(
@@ -2437,9 +2858,10 @@ export class ArcticSurvivalEngine {
             dx,
             dz,
             46,
-            24,
+            26,
             0xfbbf24,
-            true
+            true,
+            false
           );
           audio.playGunshot('turret');
         }
@@ -2450,7 +2872,10 @@ export class ArcticSurvivalEngine {
   }
 
   private updateBullets(dt: number): void {
+    const wallActive = this.wallBuilt && this.wallHp > 0;
+    const wallRadius = 7.4;
     let dirty = false;
+
     for (let i = 0; i < this.MAX_BULLETS; i++) {
       const b = this.bullets[i];
       if (!b.active) continue;
@@ -2462,12 +2887,22 @@ export class ArcticSurvivalEngine {
 
       let hit = false;
       if (b.fromPlayer) {
-        for (const e of this.enemies) {
-          if (e.dead) continue;
-          if (Math.hypot(e.x - b.x, e.z - b.z) < e.radius + 0.55) {
-            this.damageEnemy(e, b.damage);
+        for (const es of this.enemySoldiers) {
+          if (es.dead) continue;
+          if (Math.hypot(es.x - b.x, es.z - b.z) < 0.95) {
+            this.damageEnemySoldier(es, b.damage);
             hit = true;
             break;
+          }
+        }
+        if (!hit) {
+          for (const e of this.enemies) {
+            if (e.dead) continue;
+            if (Math.hypot(e.x - b.x, e.z - b.z) < e.radius + 0.55) {
+              this.damageEnemy(e, b.damage);
+              hit = true;
+              break;
+            }
           }
         }
         if (!hit) {
@@ -2484,6 +2919,27 @@ export class ArcticSurvivalEngine {
               break;
             }
           }
+        }
+      } else if (b.fromEnemy) {
+        // Enemy bullets can strike destructible wall, player's soldiers, or the player!
+        const distHome = Math.hypot(b.x - HOME_PLOT.x, b.z - HOME_PLOT.z);
+        if (wallActive && Math.abs(distHome - wallRadius) < 0.55) {
+          this.damageWall(Math.round(b.damage * 0.7), b.x, b.z);
+          hit = true;
+        }
+        if (!hit) {
+          for (const s of this.soldiers) {
+            if (s.dead) continue;
+            if (Math.hypot(s.x - b.x, s.z - b.z) < 0.85) {
+              this.damageDefenderSoldier(s, b.damage);
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit && Math.hypot(this.playerX - b.x, this.playerZ - b.z) < 0.82) {
+          this.damagePlayer(b.damage, 'combat');
+          hit = true;
         }
       }
 
@@ -3002,7 +3458,15 @@ export class ArcticSurvivalEngine {
       });
     }
     for (const s of this.soldiers) {
-      minimapEntities.push({ x: s.x, z: s.z, kind: 'soldier' });
+      if (!s.dead) {
+        minimapEntities.push({ x: s.x, z: s.z, kind: 'soldier' });
+      }
+    }
+    for (const es of this.enemySoldiers) {
+      if (es.dead) continue;
+      if (es.raiding || Math.hypot(es.x - this.playerX, es.z - this.playerZ) < 42) {
+        minimapEntities.push({ x: es.x, z: es.z, kind: 'enemySoldier' });
+      }
     }
     this.remotePeers.forEach((entry) => {
       minimapEntities.push({ x: entry.state.x, z: entry.state.z, kind: 'friend', label: entry.state.name });
@@ -3114,6 +3578,9 @@ export class ArcticSurvivalEngine {
       totalCapturedAllTime: this.totalCapturedAllTime,
       toastText: this.toastText,
       cameraMode: this.cameraMode,
+      soldierOrder: this.soldierOrder,
+      enemySoldiersAlive: this.enemySoldiers.filter((es) => !es.dead).length,
+      musicTrack: audio.getTrack(),
     });
   }
 

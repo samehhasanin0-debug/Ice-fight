@@ -36,6 +36,35 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            if (!xml.includes("android:hardwareAccelerated")) {
+              xml = xml.replace("<application", "<application android:hardwareAccelerated=\"true\" android:usesCleartextTraffic=\"true\"");
+            }
+            if (!xml.includes("android:screenOrientation")) {
+              xml = xml.replace("<activity", "<activity android:screenOrientation=\"sensorLandscape\"");
+            }
+            fs.writeFileSync(manifestPath, xml);
+
+            const varsPath = "android/variables.gradle";
+            if (fs.existsSync(varsPath)) {
+              let v = fs.readFileSync(varsPath, "utf8");
+              v = v.replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 24");
+              fs.writeFileSync(varsPath, v);
+            }
+          '
+          # Copy generated high-res game icon into Android launcher mipmaps
+          if [ -f "public/pwa-512x512.png" ]; then
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp public/pwa-192x192.png "$dir/ic_launcher.png" 2>/dev/null || true
+                cp public/pwa-192x192.png "$dir/ic_launcher_round.png" 2>/dev/null || true
+                cp public/pwa-512x512.png "$dir/ic_launcher_foreground.png" 2>/dev/null || true
+              fi
+            done
+          fi
           npx cap sync android
 
       - name: Build Debug APK

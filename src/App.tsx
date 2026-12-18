@@ -12,9 +12,12 @@ import {
   Music,
   Pause,
   Pickaxe,
+  Shield,
   ShoppingBag,
+  SkipForward,
   Snowflake,
   Sword,
+  Swords,
   Trophy,
   Users,
   Utensils,
@@ -32,7 +35,7 @@ import {
   ShopModal,
 } from './components/Modals';
 import { TitleOverlay } from './components/TitleOverlay';
-import { audio } from './game/audio';
+import { audio, MUSIC_TRACK_LABELS } from './game/audio';
 import { ArcticSurvivalEngine } from './game/engine';
 import { MultiplayerClient } from './game/multiplayer';
 import { loadProgress, updateLeaderboard } from './game/storage';
@@ -490,6 +493,32 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => engineRef.current?.toggleSoldierOrder()}
+                  aria-label="أمر الجنود"
+                  className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
+                    hud.soldierOrder === 'assault'
+                      ? 'bg-rose-600 border-rose-200 text-white'
+                      : 'bg-[rgba(10,22,36,0.84)] border-emerald-400/50 text-emerald-300 hover:bg-[rgba(18,36,58,0.94)]'
+                  }`}
+                >
+                  {hud.soldierOrder === 'assault' ? (
+                    <Swords className="w-3.5 h-3.5" />
+                  ) : (
+                    <Shield className="w-3.5 h-3.5" />
+                  )}
+                  <span>{hud.soldierOrder === 'assault' ? 'الجنود: هجوم' : 'الجنود: دفاع'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.cycleMusicTrack()}
+                  aria-label="تغيير الموسيقى"
+                  className="col-span-2 min-h-[34px] rounded-lg bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/40 text-amber-200 flex items-center justify-center gap-1 text-[11px] font-bold"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>{MUSIC_TRACK_LABELS[hud.musicTrack]}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => engineRef.current?.toggleCameraMode()}
                   aria-label="تبديل المنظور"
                   className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
@@ -565,7 +594,8 @@ export default function App() {
                 <span className="text-white/30">·</span>
                 <span className="text-orange-200">فرو: {hud.resources.fur}</span>
                 <span className="text-white/30">·</span>
-                <span className="text-emerald-300">جنود: {hud.soldiersCount}</span>
+                <span className="text-emerald-300">جنودك: {hud.soldiersCount}</span>
+                <span className="text-rose-300">جنود العدو: {hud.enemySoldiersAlive}</span>
                 <span className="text-amber-300">أبراج: {hud.turretsCount}</span>
               </div>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[54vw] overflow-x-auto">
@@ -597,6 +627,7 @@ export default function App() {
                 <span className="text-amber-200">خشب {hud.resources.wood}</span>
                 <span className="text-slate-200">حجر {hud.resources.stone}</span>
                 <span className="text-orange-200">فرو {hud.resources.fur}</span>
+                <span className="text-rose-300">عدو {hud.enemySoldiersAlive}</span>
               </div>
 
               <div className="md:hidden flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[58vw] overflow-x-auto">

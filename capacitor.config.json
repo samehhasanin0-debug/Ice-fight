@@ -2,7 +2,13 @@
   "appId": "com.siraa.alhayah",
   "appName": "صراع الحياة",
   "webDir": "dist",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0d1929",
+    "webContentsDebuggingEnabled": true
+  },
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": true
   }
 }

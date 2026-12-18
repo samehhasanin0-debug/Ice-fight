@@ -71,6 +71,19 @@ export function Minimap({ playerX, playerZ, playerRotY, entities }: MinimapProps
               />
             );
           }
+          if (ent.kind === 'enemySoldier') {
+            return (
+              <circle
+                key={`es-${idx}`}
+                cx={cx}
+                cy={cy}
+                r={2.7}
+                fill="#f43f5e"
+                stroke="#fff1f2"
+                strokeWidth="0.6"
+              />
+            );
+          }
           if (ent.kind === 'rival') {
             return (
               <polygon

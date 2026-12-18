@@ -2,6 +2,10 @@ export type Gender = 'male' | 'female';
 
 export type CameraMode = 'third' | 'first';
 
+export type SoldierOrder = 'defend' | 'assault';
+
+export type MusicTrackId = 'explore' | 'combat' | 'storm' | 'assault';
+
 export type GamePhase =
   | 'title'
   | 'playing'
@@ -190,15 +194,15 @@ export const OUTFIT_CATALOG: OutfitSpec[] = [
 ];
 
 export const DEFENSE_PRICES = {
-  soldierBase: 180,
-  soldierStep: 140,
-  maxSoldiers: 3,
-  turretBase: 280,
+  soldierBase: 140,
+  soldierStep: 110,
+  maxSoldiers: 5,
+  turretBase: 260,
   turretStep: 180,
   maxTurrets: 2,
   wallBuildPoints: 140,
   wallRepairPoints: 70,
-  wallMaxHp: 220,
+  wallMaxHp: 240,
 };
 
 export interface ShelterStageSpec {
@@ -321,7 +325,7 @@ export interface RemotePlayerMarker {
 export interface MinimapEntity {
   x: number;
   z: number;
-  kind: 'home' | 'rival' | 'rivalCaptured' | 'wolf' | 'bear' | 'crate' | 'friend' | 'soldier';
+  kind: 'home' | 'rival' | 'rivalCaptured' | 'wolf' | 'bear' | 'crate' | 'friend' | 'soldier' | 'enemySoldier';
   label?: string;
 }
 
@@ -332,19 +336,23 @@ export interface LevelGoal {
   wolvesCount: number;
   bearsCount: number;
   rivalsCount: number;
+  enemySoldiersPerBase: number;
+  raidIntervalSec: number;
   blizzardFrequency: number;
 }
 
 export function getLevelGoal(level: number): LevelGoal {
-  const capped = Math.min(level, 10);
+  const capped = Math.min(level, 12);
   return {
-    targetShelterStage: Math.min(5, Math.max(2, level + 1)),
-    targetKills: 2 + Math.floor(level * 1.2),
-    targetCaptures: Math.min(3, Math.max(1, Math.ceil(level * 0.65))),
-    wolvesCount: 3 + Math.min(5, level),
-    bearsCount: level >= 2 ? Math.min(3, Math.floor(level / 2)) : 0,
-    rivalsCount: Math.min(4, 1 + Math.ceil(level * 0.65)),
-    blizzardFrequency: 0.7 + capped * 0.12,
+    targetShelterStage: Math.min(5, Math.max(3, level + 2)),
+    targetKills: 4 + Math.floor(level * 2.2),
+    targetCaptures: Math.min(4, Math.max(1, Math.ceil(level * 0.85))),
+    wolvesCount: 4 + Math.min(7, level + 1),
+    bearsCount: level >= 1 ? Math.min(4, Math.max(1, Math.ceil(level * 0.65))) : 0,
+    rivalsCount: Math.min(4, 2 + Math.floor((level - 1) * 0.7)),
+    enemySoldiersPerBase: Math.min(3, 1 + Math.floor(level / 2)),
+    raidIntervalSec: Math.max(16, 34 - level * 2.4),
+    blizzardFrequency: 0.9 + capped * 0.16,
   };
 }
 
@@ -450,6 +458,9 @@ export interface HudSnapshot {
   totalCapturedAllTime: number;
   toastText: string | null;
   cameraMode: CameraMode;
+  soldierOrder: SoldierOrder;
+  enemySoldiersAlive: number;
+  musicTrack: MusicTrackId;
 }
 
 export interface PersistedProgress {

@@ -78,15 +78,13 @@ export function createMaterialLibrary(
   const iceCrystal = reg(
     new THREE.MeshPhysicalMaterial({
       color: 0x9bd6f2,
-      roughness: 0.12,
-      metalness: 0.08,
+      roughness: 0.1,
+      metalness: 0.14,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.1,
-      transparent: isSoftwareGl,
-      opacity: isSoftwareGl ? 0.74 : 0.9,
-      transmission: isSoftwareGl ? 0 : 0.36,
-      ior: 1.31,
-      thickness: 0.9,
+      clearcoatRoughness: 0.08,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.8 : 0.86,
+      envMapIntensity: 1.35,
     })
   );
 

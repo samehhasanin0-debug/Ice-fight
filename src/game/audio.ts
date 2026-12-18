@@ -1,10 +1,20 @@
+import type { MusicTrackId } from './types';
+
+export const MUSIC_TRACK_LABELS: Record<MusicTrackId, string> = {
+  explore: 'هادئة',
+  combat: 'قتال',
+  storm: 'عاصفة',
+  assault: 'ملحمية',
+};
+
+const TRACK_ORDER: MusicTrackId[] = ['explore', 'combat', 'storm', 'assault'];
+
 /**
  * Procedural Web Audio synthesizer for:
- * - Dynamic thrilling arctic survival music soundtrack
- * - Wind ambience that shifts with blizzard intensity
- * - Weapon gunfire (SMG / Rifle / LMG / Turret / Soldier)
- * - Attack swings, impacts, player hurt groan/thud, healing chimes
- * - Wall damage/collapse, recruitment horns, and online friend invite pings
+ * - 4 distinct dynamic arctic soundtrack themes (Explore, Combat, Storm, Assault)
+ * - Wind ambience shifting with blizzard intensity
+ * - Weapon gunfire, swings, impacts, player hurt, healing chimes
+ * - Wall damage/collapse, war raid horn, recruitment horns, online invite pings
  */
 class ArcticAudio {
   private ctx: AudioContext | null = null;
@@ -14,7 +24,9 @@ class ArcticAudio {
   private musicMaster: GainNode | null = null;
   private musicTimer: number | null = null;
   private musicStep = 0;
-  private musicIntensity = 0.4; // 0..1 rises during blizzards/combat
+  private musicIntensity = 0.4;
+  private currentTrack: MusicTrackId = 'explore';
+  private manualTrackLock = false;
   private muted = false;
   private musicMuted = false;
   private initialized = false;
@@ -28,13 +40,35 @@ class ArcticAudio {
     return this.musicMuted;
   }
 
+  public getTrack(): MusicTrackId {
+    return this.currentTrack;
+  }
+
+  public cycleMusicTrack(): MusicTrackId {
+    this.unlock();
+    const idx = TRACK_ORDER.indexOf(this.currentTrack);
+    this.currentTrack = TRACK_ORDER[(idx + 1) % TRACK_ORDER.length];
+    this.manualTrackLock = true;
+    this.musicStep = 0;
+    this.restartSequencer();
+    return this.currentTrack;
+  }
+
+  public setAutoTrack(track: MusicTrackId): void {
+    if (this.manualTrackLock) return;
+    if (this.currentTrack === track) return;
+    this.currentTrack = track;
+    this.musicStep = 0;
+    this.restartSequencer();
+  }
+
   public setMuted(m: boolean): void {
     this.muted = m;
     if (this.windGain && this.ctx) {
-      this.windGain.gain.setTargetAtTime(m ? 0 : 0.035, this.ctx.currentTime, 0.15);
+      this.windGain.gain.setTargetAtTime(m ? 0 : 0.032, this.ctx.currentTime, 0.15);
     }
     if (this.musicMaster && this.ctx) {
-      this.musicMaster.gain.setTargetAtTime(m || this.musicMuted ? 0 : 0.16, this.ctx.currentTime, 0.2);
+      this.musicMaster.gain.setTargetAtTime(m || this.musicMuted ? 0 : 0.17, this.ctx.currentTime, 0.2);
     }
   }
 
@@ -46,7 +80,7 @@ class ArcticAudio {
   public toggleMusicMute(): boolean {
     this.musicMuted = !this.musicMuted;
     if (this.musicMaster && this.ctx) {
-      this.musicMaster.gain.setTargetAtTime(this.muted || this.musicMuted ? 0 : 0.16, this.ctx.currentTime, 0.2);
+      this.musicMaster.gain.setTargetAtTime(this.muted || this.musicMuted ? 0 : 0.17, this.ctx.currentTime, 0.2);
     }
     return this.musicMuted;
   }
@@ -70,7 +104,6 @@ class ArcticAudio {
       this.ctx = new AudioCtx();
       this.initialized = true;
 
-      // Reusable 2s white noise buffer
       const sampleRate = this.ctx.sampleRate;
       const buffer = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
       const data = buffer.getChannelData(0);
@@ -79,7 +112,6 @@ class ArcticAudio {
       }
       this.noiseBuffer = buffer;
 
-      // Looping arctic wind bed
       const windSrc = this.ctx.createBufferSource();
       windSrc.buffer = buffer;
       windSrc.loop = true;
@@ -90,7 +122,7 @@ class ArcticAudio {
       filter.Q.value = 1.6;
 
       const gain = this.ctx.createGain();
-      gain.gain.value = this.muted ? 0 : 0.03;
+      gain.gain.value = this.muted ? 0 : 0.028;
 
       windSrc.connect(filter);
       filter.connect(gain);
@@ -100,9 +132,8 @@ class ArcticAudio {
       this.windFilter = filter;
       this.windGain = gain;
 
-      // Music bus
       this.musicMaster = this.ctx.createGain();
-      this.musicMaster.gain.value = this.muted || this.musicMuted ? 0 : 0.16;
+      this.musicMaster.gain.value = this.muted || this.musicMuted ? 0 : 0.17;
       this.musicMaster.connect(this.ctx.destination);
       this.startMusicSequencer();
     } catch {
@@ -110,19 +141,71 @@ class ArcticAudio {
     }
   }
 
+  private restartSequencer(): void {
+    if (!this.initialized) return;
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    this.startMusicSequencer();
+  }
+
   /**
-   * Thrilling cinematic arctic action soundtrack (D minor / Phrygian tension pulse)
+   * 4 distinct cinematic arctic survival themes with unique tempo, bass, chords, percussion & lead.
    */
   private startMusicSequencer(): void {
     if (this.musicTimer !== null) return;
-    // D2, F2, G2, E2 tension bass cycle
-    const bassNotes = [73.42, 73.42, 87.31, 73.42, 98.0, 98.0, 82.41, 65.41];
-    // Cinematic arctic synth motif
-    const melodyNotes = [
-      293.66, 0, 349.23, 329.63, 293.66, 0, 261.63, 293.66,
-      440.0, 0, 392.0, 349.23, 329.63, 0, 293.66, 261.63,
-    ];
-    const stepMs = 240; // ~125 BPM 8th notes
+
+    const configs: Record<
+      MusicTrackId,
+      {
+        stepMs: number;
+        bass: number[];
+        melody: number[];
+        chord: number[];
+        leadType: OscillatorType;
+        bassVol: number;
+      }
+    > = {
+      // Calm atmospheric Nordic exploration (A minor / ~96 BPM)
+      explore: {
+        stepMs: 310,
+        bass: [110.0, 110.0, 87.31, 98.0, 130.81, 98.0, 82.41, 87.31],
+        melody: [440, 0, 0, 392, 329.63, 0, 349.23, 0, 523.25, 0, 493.88, 0, 440, 0, 392, 0],
+        chord: [220, 261.63, 329.63],
+        leadType: 'sine',
+        bassVol: 0.1,
+      },
+      // Fast intense combat skirmish (D minor / ~136 BPM)
+      combat: {
+        stepMs: 220,
+        bass: [73.42, 73.42, 87.31, 73.42, 98.0, 87.31, 82.41, 65.41],
+        melody: [293.66, 0, 349.23, 329.63, 293.66, 440, 392, 349.23, 440, 0, 466.16, 440, 392, 349.23, 329.63, 293.66],
+        chord: [146.83, 174.61, 220],
+        leadType: 'triangle',
+        bassVol: 0.17,
+      },
+      // Eerie Phrygian blizzard tension (E Phrygian / ~118 BPM)
+      storm: {
+        stepMs: 255,
+        bass: [82.41, 82.41, 87.31, 82.41, 73.42, 87.31, 82.41, 61.74],
+        melody: [329.63, 0, 349.23, 0, 493.88, 440, 392, 0, 349.23, 0, 329.63, 246.94, 293.66, 0, 261.63, 0],
+        chord: [164.81, 174.61, 246.94],
+        leadType: 'sine',
+        bassVol: 0.14,
+      },
+      // Heroic war-drum raid & assault theme (G minor / ~146 BPM)
+      assault: {
+        stepMs: 205,
+        bass: [98.0, 98.0, 116.54, 98.0, 130.81, 116.54, 146.83, 110.0],
+        melody: [392, 392, 466.16, 392, 587.33, 0, 523.25, 466.16, 587.33, 0, 659.25, 587.33, 523.25, 466.16, 440, 392],
+        chord: [196, 233.08, 293.66],
+        leadType: 'sawtooth',
+        bassVol: 0.18,
+      },
+    };
+
+    const cfg = configs[this.currentTrack];
 
     this.musicTimer = window.setInterval(() => {
       if (!this.ctx || !this.musicMaster || this.muted || this.musicMuted) return;
@@ -130,118 +213,172 @@ class ArcticAudio {
 
       const now = this.ctx.currentTime;
       const step = this.musicStep % 16;
+      const track = this.currentTrack;
       this.musicStep++;
 
-      // Pulsing cinematic bassline
-      const bassFreq = bassNotes[Math.floor(step / 2) % bassNotes.length];
-      if (step % 2 === 0 || this.musicIntensity > 0.65) {
+      // Pulsing bassline
+      const bassFreq = cfg.bass[Math.floor(step / 2) % cfg.bass.length];
+      if (track === 'explore' ? step % 4 === 0 : step % 2 === 0 || this.musicIntensity > 0.72) {
         const osc = this.ctx.createOscillator();
-        osc.type = 'sawtooth';
+        osc.type = track === 'explore' ? 'triangle' : 'sawtooth';
         osc.frequency.setValueAtTime(bassFreq, now);
 
         const lp = this.ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(220 + this.musicIntensity * 280, now);
-        lp.frequency.exponentialRampToValueAtTime(110, now + 0.19);
+        lp.frequency.setValueAtTime(track === 'explore' ? 240 : 250 + this.musicIntensity * 340, now);
+        lp.frequency.exponentialRampToValueAtTime(110, now + 0.18);
 
         const g = this.ctx.createGain();
         g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.16, now + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+        g.gain.linearRampToValueAtTime(cfg.bassVol, now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + (track === 'explore' ? 0.55 : 0.19));
 
         osc.connect(lp);
         lp.connect(g);
         g.connect(this.musicMaster);
         osc.start(now);
-        osc.stop(now + 0.22);
+        osc.stop(now + (track === 'explore' ? 0.58 : 0.21));
       }
 
-      // Driving taiko / kick drum on beats 0, 4, 8, 12 (and extra syncopation in combat)
-      if (step % 4 === 0 || (this.musicIntensity > 0.58 && (step === 6 || step === 14))) {
+      // Driving taiko / war drums
+      const kickHit =
+        track === 'explore'
+          ? step === 0 || step === 8
+          : track === 'assault'
+          ? step % 4 === 0 || step === 2 || step === 10 || step === 14
+          : step % 4 === 0 || (this.musicIntensity > 0.6 && (step === 6 || step === 14));
+
+      if (kickHit) {
         const kick = this.ctx.createOscillator();
         kick.type = 'sine';
-        kick.frequency.setValueAtTime(115, now);
-        kick.frequency.exponentialRampToValueAtTime(36, now + 0.15);
+        kick.frequency.setValueAtTime(track === 'assault' ? 130 : 112, now);
+        kick.frequency.exponentialRampToValueAtTime(34, now + 0.15);
         const kg = this.ctx.createGain();
-        kg.gain.setValueAtTime(0.32, now);
-        kg.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+        kg.gain.setValueAtTime(track === 'explore' ? 0.18 : 0.34, now);
+        kg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
         kick.connect(kg);
         kg.connect(this.musicMaster);
         kick.start(now);
-        kick.stop(now + 0.18);
+        kick.stop(now + 0.19);
       }
 
-      // Crisp off-beat metallic hi-hat tension tick
-      if (this.noiseBuffer && (step % 2 === 1)) {
+      // Metallic hi-hat / snare crack for battle tracks
+      if (this.noiseBuffer && track !== 'explore' && step % 2 === 1) {
         const hat = this.ctx.createBufferSource();
         hat.buffer = this.noiseBuffer;
         const hp = this.ctx.createBiquadFilter();
-        hp.type = 'highpass';
-        hp.frequency.value = 5200;
+        hp.type = step === 4 || step === 12 ? 'bandpass' : 'highpass';
+        hp.frequency.value = step === 4 || step === 12 ? 1900 : 5400;
         const hg = this.ctx.createGain();
-        hg.gain.setValueAtTime(0.025 + this.musicIntensity * 0.03, now);
-        hg.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+        hg.gain.setValueAtTime(track === 'assault' ? 0.05 : 0.032, now);
+        hg.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
         hat.connect(hp);
         hp.connect(hg);
         hg.connect(this.musicMaster);
-        hat.start(now, Math.random(), 0.055);
+        hat.start(now, Math.random(), 0.06);
       }
 
-      // Atmospheric haunting lead motif
-      const mFreq = melodyNotes[step];
+      // Lead motif with gentle filter for sawtooth brass
+      const mFreq = cfg.melody[step];
       if (mFreq > 0) {
         const lead = this.ctx.createOscillator();
-        lead.type = 'triangle';
+        lead.type = cfg.leadType;
         lead.frequency.setValueAtTime(mFreq, now);
         const lg = this.ctx.createGain();
         lg.gain.setValueAtTime(0.001, now);
-        lg.gain.linearRampToValueAtTime(0.08 + this.musicIntensity * 0.05, now + 0.02);
-        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-        lead.connect(lg);
+        lg.gain.linearRampToValueAtTime(track === 'assault' ? 0.065 : 0.095, now + 0.02);
+        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+
+        if (cfg.leadType === 'sawtooth') {
+          const fl = this.ctx.createBiquadFilter();
+          fl.type = 'lowpass';
+          fl.frequency.value = 1450;
+          lead.connect(fl);
+          fl.connect(lg);
+        } else {
+          lead.connect(lg);
+        }
         lg.connect(this.musicMaster);
         lead.start(now);
-        lead.stop(now + 0.36);
+        lead.stop(now + 0.35);
       }
 
-      // Low sustaining atmospheric pad chord every bar
+      // Warm sustaining atmospheric pad chord every bar
       if (step === 0) {
-        [146.83, 174.61, 220.0].forEach((f) => {
+        cfg.chord.forEach((f) => {
           if (!this.ctx || !this.musicMaster) return;
           const pad = this.ctx.createOscillator();
           pad.type = 'sine';
           pad.frequency.setValueAtTime(f, now);
           const pg = this.ctx.createGain();
           pg.gain.setValueAtTime(0.001, now);
-          pg.gain.linearRampToValueAtTime(0.045, now + 0.6);
-          pg.gain.linearRampToValueAtTime(0.001, now + 3.6);
+          pg.gain.linearRampToValueAtTime(track === 'explore' ? 0.06 : 0.04, now + 0.55);
+          pg.gain.linearRampToValueAtTime(0.001, now + 3.4);
           pad.connect(pg);
           pg.connect(this.musicMaster);
           pad.start(now);
-          pad.stop(now + 3.7);
+          pad.stop(now + 3.5);
         });
       }
-    }, stepMs);
+    }, cfg.stepMs);
   }
 
   public updateWind(blizzardIntensity: number, inShelter: boolean): void {
     if (!this.ctx || !this.windGain || !this.windFilter) return;
     const t = this.ctx.currentTime;
     const shelterMuffle = inShelter ? 0.35 : 1.0;
-    const targetGain = this.muted ? 0 : (0.022 + blizzardIntensity * 0.13) * shelterMuffle;
+    const targetGain = this.muted ? 0 : (0.02 + blizzardIntensity * 0.125) * shelterMuffle;
     const targetFreq = (260 + blizzardIntensity * 620) * (inShelter ? 0.6 : 1.0);
     this.windGain.gain.setTargetAtTime(targetGain, t, 0.25);
     this.windFilter.frequency.setTargetAtTime(targetFreq, t, 0.25);
   }
 
-  public playGunshot(kind: 'smg' | 'rifle' | 'lmg' | 'turret' | 'soldier'): void {
+  public playWarHorn(): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    [146.83, 220.0].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+      osc.frequency.linearRampToValueAtTime(freq * 1.03, now + 0.55);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(480, now);
+      lp.frequency.linearRampToValueAtTime(860, now + 0.35);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.08);
+      g.gain.linearRampToValueAtTime(0.11, now + idx * 0.08 + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + 1.0);
+    });
+  }
+
+  public playGunshot(kind: 'smg' | 'rifle' | 'lmg' | 'turret' | 'soldier' | 'enemy'): void {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
     const pitch =
-      kind === 'smg' ? 240 : kind === 'rifle' ? 165 : kind === 'lmg' ? 130 : kind === 'turret' ? 150 : 210;
-    const vol = kind === 'soldier' ? 0.1 : kind === 'turret' ? 0.12 : 0.2;
+      kind === 'smg'
+        ? 240
+        : kind === 'rifle'
+        ? 165
+        : kind === 'lmg'
+        ? 130
+        : kind === 'turret'
+        ? 150
+        : kind === 'enemy'
+        ? 185
+        : 215;
+    const vol = kind === 'soldier' || kind === 'enemy' ? 0.08 : kind === 'turret' ? 0.12 : 0.2;
     const dur = kind === 'lmg' ? 0.14 : 0.09;
 
-    // Punchy low-mid body
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(pitch + Math.random() * 25, now);
@@ -256,8 +393,7 @@ class ArcticAudio {
     osc.start(now);
     osc.stop(now + dur + 0.01);
 
-    // Sharp gunpowder crack
-    this.playNoiseBurst(dur * 0.85, kind === 'smg' ? 2100 : 1400, vol * 0.9, 380);
+    this.playNoiseBurst(dur * 0.85, kind === 'smg' ? 2100 : 1400, vol * 0.85, 380);
   }
 
   public playFootstep(): void {
@@ -356,7 +492,6 @@ class ArcticAudio {
   public playPlayerHurt(): void {
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
-    // Heavy impact thud + sharp hurt sting
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(160, now);
@@ -482,7 +617,6 @@ class ArcticAudio {
 
   public playHeal(): void {
     if (this.muted || !this.ctx) return;
-    // Sparkling warm recovery arpeggio
     this.playTone(440, 0.18, 0.11, 0);
     this.playTone(554.37, 0.22, 0.11, 0.07);
     this.playTone(659.25, 0.28, 0.12, 0.14);

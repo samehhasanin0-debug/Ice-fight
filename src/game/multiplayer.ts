@@ -43,8 +43,18 @@ export class MultiplayerClient {
   private connect(): void {
     if (this.closedByUser) return;
     try {
+      const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+      const isNativeApk = Boolean(cap?.isNativePlatform?.());
+      const customServer = (window as unknown as { __GAME_WS_URL__?: string }).__GAME_WS_URL__;
+      if (isNativeApk && !customServer) {
+        // Offline / standalone APK mode — multiplayer server is not bundled locally
+        this.connected = false;
+        this.cb.onStatus(false, '', '');
+        return;
+      }
+      if (window.location.protocol === 'file:') return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
+      const wsUrl = customServer || `${protocol}//${window.location.host}/ws`;
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
 
