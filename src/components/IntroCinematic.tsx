@@ -67,7 +67,7 @@ interface NarrationCue {
 const CUES: Record<'logo' | 'wake' | 'danger' | 'flee', NarrationCue> = {
   logo: {
     id: 'logo',
-    text: 'منصة صراع للألعاب، تقدم تجربة البقاء القطبية.',
+    text: 'منصة آدم للألعاب، تقدم تجربة البقاء القطبية.',
     pitch: 0.9,
     rate: 0.9,
   },
@@ -114,8 +114,8 @@ interface BearState {
  * - 0.0–5.2s : Studio/platform logo splash + full spoken intro line
  * - 5.2–9.2s : Darkness -> small spotlight slowly opens on sleeping man waking up
  * - 9.2–13.8s: Man slowly looks right then left in suspense + full spoken line
- * - 13.8–19.2s: Spotlight expands revealing arctic ice, aurora, mountains & charging polar bears + full spoken line
- * - 19.2–24.8s: Startled jump -> man sprints frantically STRAIGHT TOWARD THE SCREEN while bears chase behind -> seamless game reveal
+ * - 13.8–15.6s: Spotlight expands revealing arctic ice, aurora, mountains & distant polar bears appearing + danger line
+ * - 15.6–24.8s: Immediate startled jump -> man sprints straight toward the screen as soon as he spots the bears chasing behind -> seamless game reveal
  */
 export function IntroCinematic({ onComplete }: IntroCinematicProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -403,7 +403,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#f8fafc';
       ctx.font = '800 32px Cairo, Tajawal, sans-serif';
-      ctx.fillText('منصة صراع للألعاب', 0, 82);
+      ctx.fillText('منصة آدم للألعاب', 0, 82);
 
       ctx.fillStyle = '#93c5fd';
       ctx.font = '600 15px Tajawal, Cairo, sans-serif';
@@ -625,17 +625,17 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       // Unhurried cinematic beat timeline:
       // 5.2–9.0  : Sleeping curled -> slowly pushes up to sitting upright
       // 9.0–13.8 : Looks right (holds), then slowly looks left (holds), then center
-      // 13.8–19.2: Watches charging polar bears approaching in rising dread
-      // 19.2–20.0: Startled jump up in panic ("!")
-      // 20.0–24.8: FRANTIC SPRINT STRAIGHT TOWARD THE SCREEN (scales 1.0x -> 3.4x!)
+      // 13.8–15.6: Spots distant polar bears emerging on the horizon
+      // 15.6–16.25: Immediately jumps startled in panic ("!")
+      // 16.25–24.8: FRANTIC SPRINT STRAIGHT TOWARD THE SCREEN as bears chase far behind!
       const wakeP = easeInOutCubic((t - 6.4) / 2.3);
       const lookRightP = easeInOutCubic((t - 9.2) / 0.9);
       const lookLeftP = easeInOutCubic((t - 11.2) / 1.1);
       const lookCenterP = easeInOutCubic((t - 13.2) / 0.8);
-      const jumpP = easeOutCubic((t - 19.2) / 0.5);
-      const sprintP = easeInCubic((t - 19.85) / 4.2);
-      const isSprinting = t >= 19.85;
-      const runCycle = (t - 19.85) * 14.5;
+      const jumpP = easeOutCubic((t - 15.6) / 0.55);
+      const sprintP = easeInCubic((t - 16.25) / 7.8);
+      const isSprinting = t >= 16.25;
+      const runCycle = (t - 16.25) * 14.0;
 
       let headTurn = 0;
       if (t >= 9.2 && t < 11.2) headTurn = lookRightP;
@@ -651,14 +651,14 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       const rushDropY = isSprinting ? sprintP * height * 0.22 : 0;
 
       const panicTremble =
-        t > 19.2 && !isSprinting ? Math.sin(t * 58) * 3.5 * clamp((t - 19.2) / 0.14) : 0;
+        t > 15.6 && !isSprinting ? Math.sin(t * 58) * 3.5 * clamp((t - 15.6) / 0.14) : 0;
 
       const torsoAngle = isSprinting
         ? Math.sin(runCycle) * 0.08
         : lerp(-1.12, 0, wakeP);
       const jumpY =
-        t > 19.2 && !isSprinting
-          ? -Math.sin(clamp((t - 19.2) / 0.5) * Math.PI) * 38 - jumpP * 20
+        t > 15.6 && !isSprinting
+          ? -Math.sin(clamp((t - 15.6) / 0.55) * Math.PI) * 38 - jumpP * 20
           : -bobRun;
       const breath = Math.sin(t * (t > 15.0 ? 8.5 : 2.3)) * 1.9;
 
@@ -879,21 +879,21 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.lineTo(ex + 7, 0);
         ctx.stroke();
       } else {
-        const er = t > 19.15 ? 4.0 : 2.3;
+        const er = t > 15.55 ? 4.0 : 2.3;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(ex - 4.5, -1, er, 0, Math.PI * 2);
         ctx.arc(ex + 4.5, -1, er, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#0f172a';
-        const pr = t > 19.15 ? 1.4 : 1.3;
+        const pr = t > 15.55 ? 1.4 : 1.3;
         ctx.beginPath();
         ctx.arc(ex - 4.5 + headTurn * 1.1, -1, pr, 0, Math.PI * 2);
         ctx.arc(ex + 4.5 + headTurn * 1.1, -1, pr, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      if (t > 19.15) {
+      if (t > 15.55) {
         ctx.fillStyle = '#450a0a';
         ctx.beginPath();
         ctx.ellipse(headTurn * 3, 7, 4.4, 5.4, 0, 0, Math.PI * 2);
@@ -914,8 +914,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
       }
 
-      if (t > 19.18 && t < 20.4) {
-        const burst = easeOutCubic((t - 19.18) / 0.35);
+      if (t > 15.58 && t < 16.85) {
+        const burst = easeOutCubic((t - 15.58) / 0.35);
         ctx.strokeStyle = '#fbbf24';
         ctx.lineWidth = 3.5;
         ctx.lineCap = 'round';
@@ -995,16 +995,16 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       if (t >= 9.3) triggerCueOnce(CUES.wake);
       if (t >= 14.2) {
         triggerCueOnce(CUES.danger);
-        if (!cueRoar && t >= 15.1) {
+        if (!cueRoar && t >= 14.85) {
           cueRoar = true;
           audio.playIntroBearRoar();
         }
       }
+      if (t >= 15.6 && !cueStartleSfx) {
+        cueStartleSfx = true;
+        audio.playIntroStartle();
+      }
       if (t >= 19.2) {
-        if (!cueStartleSfx) {
-          cueStartleSfx = true;
-          audio.playIntroStartle();
-        }
         triggerCueOnce(CUES.flee);
       }
 
@@ -1031,9 +1031,9 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
 
         let shakeX = 0;
         let shakeY = 0;
-        if (t > 15.2) {
-          const rush = t > 19.85 ? 10 : 4.5;
-          const intensity = clamp((t - 15.2) / 3.0) * rush;
+        if (t > 15.0) {
+          const rush = t > 16.25 ? 8.5 : 4.0;
+          const intensity = clamp((t - 15.0) / 3.0) * rush;
           shakeX = Math.sin(t * 48) * intensity;
           shakeY = Math.cos(t * 53) * intensity * 0.72;
         }
@@ -1051,23 +1051,23 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
           drawArcticWorld(t, expandP);
 
           if (t >= 14.3) {
-            const bearP = easeInOutCubic((t - 14.3) / 7.8);
+            const bearP = easeInOutCubic((t - 14.3) / 10.0);
             const sortedBears = [...bears].sort((a, b) => a.startY - b.startY);
             for (const b of sortedBears) {
               const bx = cx + width * lerp(b.startX, b.endX, bearP);
               const by = height * 0.49 + height * lerp(b.startY, b.endY, bearP);
-              const bScale = b.scaleBase * lerp(0.24, 1.85, bearP) * clamp(minSide / 720, 0.72, 1.25);
+              const bScale = b.scaleBase * lerp(0.22, 1.55, bearP) * clamp(minSide / 720, 0.72, 1.25);
               drawRunningBear(bx, by, bScale, t * 11.5 + b.phase);
             }
           }
 
-          // Survivor center -> jumps startled -> sprints straight toward viewer screen!
+          // Survivor center -> jumps startled as soon as bears appear -> sprints straight toward viewer screen!
           const survScale = clamp(minSide / 620, 0.78, 1.32);
           drawSurvivor(cx, cy + 12, t, survScale);
 
           // Speed lines during sprint toward camera!
-          if (t > 19.85) {
-            drawSpeedLines(clamp((t - 19.85) / 1.4), t);
+          if (t > 16.25) {
+            drawSpeedLines(clamp((t - 16.25) / 2.2), t);
           }
 
           ctx.fillStyle = '#f8fafc';
@@ -1099,8 +1099,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
           ctx.fill();
         }
 
-        if (t > 19.2 && t < 19.65) {
-          const flash = (1 - (t - 19.2) / 0.45) * 0.42;
+        if (t > 15.6 && t < 16.05) {
+          const flash = (1 - (t - 15.6) / 0.45) * 0.42;
           ctx.fillStyle = `rgba(255,244,214,${flash})`;
           ctx.fillRect(0, 0, width, height);
         }
