@@ -30,39 +30,353 @@ jobs:
       - name: Build web app (dist/)
         run: npm run build
 
-      - name: Install Capacitor & create Android project
+      - name: Install Capacitor & configure Android project
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          node -e '
-            const fs = require("fs");
-            const manifestPath = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(manifestPath, "utf8");
-            if (!/android:hardwareAccelerated\s*=/.test(xml)) {
-              xml = xml.replace(/<application\b/, "<application android:hardwareAccelerated=\"true\"");
-            }
-            if (!/android:usesCleartextTraffic\s*=/.test(xml)) {
-              xml = xml.replace(/<application\b/, "<application android:usesCleartextTraffic=\"true\"");
-            }
-            if (!/android:screenOrientation\s*=/.test(xml)) {
-              xml = xml.replace(/<activity\b/, "<activity android:screenOrientation=\"fullSensor\"");
-            } else {
-              xml = xml.replace(/android:screenOrientation="[^"]*"/, "android:screenOrientation=\"fullSensor\"");
-            }
-            if (!xml.includes("android.intent.action.TTS_SERVICE")) {
-              xml = xml.replace("</manifest>", "  <queries>\n    <intent>\n      <action android:name=\"android.intent.action.TTS_SERVICE\" />\n    </intent>\n  </queries>\n</manifest>");
-            }
-            fs.writeFileSync(manifestPath, xml);
 
-            const varsPath = "android/variables.gradle";
-            if (fs.existsSync(varsPath)) {
-              let v = fs.readFileSync(varsPath, "utf8");
-              v = v.replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 24");
-              fs.writeFileSync(varsPath, v);
+          node << 'PATCH_EOF'
+          const fs = require("fs");
+          const path = require("path");
+
+          // 1. Patch AndroidManifest.xml (orientation, hardware accel, audio permissions, TTS queries)
+          const manifestPath = "android/app/src/main/AndroidManifest.xml";
+          let xml = fs.readFileSync(manifestPath, "utf8");
+          if (!/android:hardwareAccelerated\s*=/.test(xml)) {
+            xml = xml.replace(/<application\b/, '<application android:hardwareAccelerated="true"');
+          }
+          if (!/android:usesCleartextTraffic\s*=/.test(xml)) {
+            xml = xml.replace(/<application\b/, '<application android:usesCleartextTraffic="true"');
+          }
+          if (!/android:screenOrientation\s*=/.test(xml)) {
+            xml = xml.replace(/<activity\b/, '<activity android:screenOrientation="fullSensor"');
+          } else {
+            xml = xml.replace(/android:screenOrientation="[^"]*"/, 'android:screenOrientation="fullSensor"');
+          }
+          if (!xml.includes("android.permission.MODIFY_AUDIO_SETTINGS")) {
+            xml = xml.replace(
+              "</manifest>",
+              '  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n</manifest>'
+            );
+          }
+          if (!xml.includes("android.intent.action.TTS_SERVICE")) {
+            xml = xml.replace(
+              "</manifest>",
+              '  <queries>\n    <intent>\n      <action android:name="android.intent.action.TTS_SERVICE" />\n    </intent>\n  </queries>\n</manifest>'
+            );
+          }
+          fs.writeFileSync(manifestPath, xml, "utf8");
+
+          // 2. Ensure Android 7.0+ (API 24+) compatibility
+          const varsPath = "android/variables.gradle";
+          if (fs.existsSync(varsPath)) {
+            let v = fs.readFileSync(varsPath, "utf8");
+            v = v.replace(/minSdkVersion\s*=\s*\d+/, "minSdkVersion = 24");
+            fs.writeFileSync(varsPath, v, "utf8");
+          }
+
+          // 3. Locate MainActivity.java dynamically and preserve its package declaration
+          function findMainActivity(dir) {
+            if (!fs.existsSync(dir)) return null;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                const found = findMainActivity(full);
+                if (found) return found;
+              } else if (entry.name === "MainActivity.java") {
+                return full;
+              }
             }
-          '
+            return null;
+          }
+
+          const mainActivityPath = findMainActivity("android/app/src/main/java");
+          if (!mainActivityPath) {
+            throw new Error("Could not locate MainActivity.java in android/app/src/main/java");
+          }
+          const origJava = fs.readFileSync(mainActivityPath, "utf8");
+          const pkgMatch = origJava.match(/^\s*package\s+([a-zA-Z0-9_.]+)\s*;/m);
+          const pkgName = pkgMatch ? pkgMatch[1] : "com.siraa.alhayah";
+
+          const javaLines = [
+            `package ${pkgName};`,
+            "",
+            "import android.media.AudioAttributes;",
+            "import android.media.AudioManager;",
+            "import android.os.Bundle;",
+            "import android.speech.tts.TextToSpeech;",
+            "import android.speech.tts.UtteranceProgressListener;",
+            "import android.webkit.JavascriptInterface;",
+            "import android.webkit.WebSettings;",
+            "import android.webkit.WebView;",
+            "import com.getcapacitor.BridgeActivity;",
+            "import org.json.JSONObject;",
+            "import java.util.Locale;",
+            "",
+            "public class MainActivity extends BridgeActivity implements TextToSpeech.OnInitListener {",
+            "    private final Object ttsLock = new Object();",
+            "    private TextToSpeech tts;",
+            "    private boolean ttsReady = false;",
+            "    private boolean bridgeAttached = false;",
+            "    private String pendingText = null;",
+            '    private String pendingLangTag = "ar-SA";',
+            "    private float pendingPitch = 1.0f;",
+            "    private float pendingRate = 1.0f;",
+            '    private String pendingUtteranceId = "";',
+            "",
+            "    @Override",
+            "    protected void onCreate(Bundle savedInstanceState) {",
+            "        super.onCreate(savedInstanceState);",
+            "        setVolumeControlStream(AudioManager.STREAM_MUSIC);",
+            "        setupWebViewAudioAndBridge();",
+            "        try {",
+            "            tts = new TextToSpeech(this, this);",
+            "        } catch (Exception ignored) {",
+            "            tts = null;",
+            "        }",
+            "    }",
+            "",
+            "    private void setupWebViewAudioAndBridge() {",
+            "        if (this.bridge == null) return;",
+            "        WebView webView = this.bridge.getWebView();",
+            "        if (webView == null) return;",
+            "        WebSettings settings = webView.getSettings();",
+            "        settings.setMediaPlaybackRequiresUserGesture(false);",
+            "        settings.setDomStorageEnabled(true);",
+            "        if (!bridgeAttached) {",
+            '            webView.addJavascriptInterface(new AndroidTTSBridge(), "AndroidTTS");',
+            "            bridgeAttached = true;",
+            "        }",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onResume() {",
+            "        super.onResume();",
+            "        setupWebViewAudioAndBridge();",
+            '        evalJs("window.__onAndroidResume && window.__onAndroidResume();");',
+            "    }",
+            "",
+            "    @Override",
+            "    public void onInit(int status) {",
+            "        if (status != TextToSpeech.SUCCESS) {",
+            "            synchronized (ttsLock) {",
+            "                ttsReady = false;",
+            "            }",
+            "            return;",
+            "        }",
+            "        TextToSpeech engine;",
+            "        synchronized (ttsLock) {",
+            "            engine = tts;",
+            "        }",
+            "        if (engine == null) return;",
+            "        try {",
+            "            AudioAttributes attrs = new AudioAttributes.Builder()",
+            "                .setUsage(AudioAttributes.USAGE_MEDIA)",
+            "                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)",
+            "                .build();",
+            "            engine.setAudioAttributes(attrs);",
+            "            engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {",
+            "                @Override",
+            "                public void onStart(String utteranceId) {}",
+            "",
+            "                @Override",
+            "                public void onDone(String utteranceId) {",
+            "                    notifyTtsEnd(utteranceId);",
+            "                }",
+            "",
+            "                @Override",
+            "                public void onError(String utteranceId) {",
+            "                    notifyTtsEnd(utteranceId);",
+            "                }",
+            "",
+            "                @Override",
+            "                public void onError(String utteranceId, int errorCode) {",
+            "                    notifyTtsEnd(utteranceId);",
+            "                }",
+            "            });",
+            "        } catch (Exception ignored) {}",
+            "",
+            "        String queuedText;",
+            "        String queuedLang;",
+            "        float queuedPitch;",
+            "        float queuedRate;",
+            "        String queuedId;",
+            "        synchronized (ttsLock) {",
+            "            ttsReady = true;",
+            "            queuedText = pendingText;",
+            "            queuedLang = pendingLangTag;",
+            "            queuedPitch = pendingPitch;",
+            "            queuedRate = pendingRate;",
+            "            queuedId = pendingUtteranceId;",
+            "            pendingText = null;",
+            "        }",
+            "        if (queuedText != null && !queuedText.isEmpty()) {",
+            "            speakInternal(queuedText, queuedLang, queuedPitch, queuedRate, queuedId);",
+            "        }",
+            "    }",
+            "",
+            "    private boolean applyLanguage(TextToSpeech engine, String langTag) {",
+            "        String tag = langTag == null ? \"en-US\" : langTag.toLowerCase(Locale.ROOT);",
+            "        Locale[] candidates;",
+            '        if (tag.startsWith("ar")) {',
+            "            candidates = new Locale[] {",
+            '                Locale.forLanguageTag("ar-SA"),',
+            '                Locale.forLanguageTag("ar-EG"),',
+            '                Locale.forLanguageTag("ar")',
+            "            };",
+            "        } else {",
+            "            candidates = new Locale[] { Locale.US, Locale.UK, Locale.ENGLISH };",
+            "        }",
+            "        for (Locale loc : candidates) {",
+            "            try {",
+            "                int res = engine.setLanguage(loc);",
+            "                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {",
+            "                    return true;",
+            "                }",
+            "            } catch (Exception ignored) {}",
+            "        }",
+            "        return false;",
+            "    }",
+            "",
+            "    private void speakInternal(String text, String langTag, float pitch, float rate, String utteranceId) {",
+            "        TextToSpeech engine;",
+            "        boolean ready;",
+            "        synchronized (ttsLock) {",
+            "            engine = tts;",
+            "            ready = ttsReady;",
+            "        }",
+            "        if (engine == null || !ready || text == null || text.isEmpty()) {",
+            "            notifyTtsEnd(utteranceId);",
+            "            return;",
+            "        }",
+            "        try {",
+            "            boolean hasLang = applyLanguage(engine, langTag);",
+            "            if (!hasLang) {",
+            "                notifyTtsMissing(langTag);",
+            "                notifyTtsEnd(utteranceId);",
+            "                return;",
+            "            }",
+            "            float safePitch = Math.max(0.5f, Math.min(2.0f, pitch));",
+            "            float safeRate = Math.max(0.5f, Math.min(2.0f, rate));",
+            "            engine.setPitch(safePitch);",
+            "            engine.setSpeechRate(safeRate);",
+            "            Bundle params = new Bundle();",
+            "            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);",
+            "            params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);",
+            '            String id = utteranceId == null ? "" : utteranceId;',
+            "            engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id);",
+            "        } catch (Exception ignored) {",
+            "            notifyTtsEnd(utteranceId);",
+            "        }",
+            "    }",
+            "",
+            "    private void notifyTtsEnd(String utteranceId) {",
+            '        String quoted = JSONObject.quote(utteranceId == null ? "" : utteranceId);',
+            '        evalJs("window.__onAndroidTTSEnd && window.__onAndroidTTSEnd(" + quoted + ");");',
+            "    }",
+            "",
+            "    private void notifyTtsMissing(String langTag) {",
+            '        String quoted = JSONObject.quote(langTag == null ? "" : langTag);',
+            '        evalJs("window.__onAndroidTTSMissing && window.__onAndroidTTSMissing(" + quoted + ");");',
+            "    }",
+            "",
+            "    private void evalJs(final String script) {",
+            "        runOnUiThread(() -> {",
+            "            try {",
+            "                if (this.bridge != null && this.bridge.getWebView() != null) {",
+            "                    this.bridge.getWebView().evaluateJavascript(script, null);",
+            "                }",
+            "            } catch (Exception ignored) {}",
+            "        });",
+            "    }",
+            "",
+            "    @Override",
+            "    public void onDestroy() {",
+            "        synchronized (ttsLock) {",
+            "            ttsReady = false;",
+            "            if (tts != null) {",
+            "                try {",
+            "                    tts.stop();",
+            "                    tts.shutdown();",
+            "                } catch (Exception ignored) {}",
+            "                tts = null;",
+            "            }",
+            "        }",
+            "        super.onDestroy();",
+            "    }",
+            "",
+            "    private final class AndroidTTSBridge {",
+            "        @JavascriptInterface",
+            "        public boolean isAvailable() {",
+            "            return true;",
+            "        }",
+            "",
+            "        @JavascriptInterface",
+            "        public void speak(String text, String langTag, double pitch, double rate, String utteranceId) {",
+            "            if (text == null || text.isEmpty()) {",
+            "                notifyTtsEnd(utteranceId);",
+            "                return;",
+            "            }",
+            "            boolean shouldSpeakNow;",
+            "            synchronized (ttsLock) {",
+            "                if (ttsReady && tts != null) {",
+            "                    shouldSpeakNow = true;",
+            "                } else {",
+            "                    shouldSpeakNow = false;",
+            "                    pendingText = text;",
+            '                    pendingLangTag = langTag == null ? "en-US" : langTag;',
+            "                    pendingPitch = (float) pitch;",
+            "                    pendingRate = (float) rate;",
+            '                    pendingUtteranceId = utteranceId == null ? "" : utteranceId;',
+            "                }",
+            "            }",
+            "            if (shouldSpeakNow) {",
+            "                speakInternal(text, langTag, (float) pitch, (float) rate, utteranceId);",
+            "            }",
+            "        }",
+            "",
+            "        @JavascriptInterface",
+            "        public void stop() {",
+            "            synchronized (ttsLock) {",
+            "                pendingText = null;",
+            "                if (tts != null) {",
+            "                    try {",
+            "                        tts.stop();",
+            "                    } catch (Exception ignored) {}",
+            "                }",
+            "            }",
+            "        }",
+            "",
+            "        @JavascriptInterface",
+            "        public boolean isSpeaking() {",
+            "            synchronized (ttsLock) {",
+            "                if (tts == null || !ttsReady) return false;",
+            "                try {",
+            "                    return tts.isSpeaking();",
+            "                } catch (Exception ignored) {",
+            "                    return false;",
+            "                }",
+            "            }",
+            "        }",
+            "",
+            "        @JavascriptInterface",
+            "        public String getStatus() {",
+            "            synchronized (ttsLock) {",
+            '                if (tts == null) return "unavailable";',
+            '                return ttsReady ? "ready" : "initializing";',
+            "            }",
+            "        }",
+            "    }",
+            "}",
+            "",
+          ];
+
+          fs.writeFileSync(mainActivityPath, javaLines.join("\n"), "utf8");
+          console.log("Patched MainActivity.java at:", mainActivityPath, "package:", pkgName);
+          PATCH_EOF
+
           # Copy generated PNG icons ONLY into density mipmap folders (never mipmap-anydpi-v26)
           rm -f android/app/src/main/res/mipmap-anydpi-v26/*.png 2>/dev/null || true
           if [ -f "public/pwa-192x192.png" ]; then

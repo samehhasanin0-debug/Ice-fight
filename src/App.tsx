@@ -47,6 +47,7 @@ import {
 } from './game/i18n';
 import { MultiplayerClient } from './game/multiplayer';
 import { loadProgress, saveProgress, updateLeaderboard } from './game/storage';
+import { warmUpTTS } from './game/tts';
 import {
   SHELTER_STAGES,
   TOOL_SPECS,
@@ -201,6 +202,7 @@ export default function App() {
 
   const applyLanguageChoice = (nextLang: Language, launchIntro = false) => {
     audio.unlock();
+    warmUpTTS();
     setLanguage(nextLang);
     applyDocumentLanguage(nextLang);
     // Keep custom name, swap only default Arabic/English placeholder name

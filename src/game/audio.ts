@@ -22,6 +22,7 @@ class ArcticAudio {
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private musicMaster: GainNode | null = null;
+  private sfxMaster: GainNode | null = null;
   private musicTimer: number | null = null;
   private musicStep = 0;
   private musicIntensity = 0.4;
@@ -115,6 +116,19 @@ class ArcticAudio {
       }
       this.noiseBuffer = buffer;
 
+      // Master compressor makes sound effects & music loud and crisp on phone/tablet speakers without clipping
+      const compressor = this.ctx.createDynamicsCompressor();
+      compressor.threshold.value = -16;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.14;
+      compressor.connect(this.ctx.destination);
+
+      this.sfxMaster = this.ctx.createGain();
+      this.sfxMaster.gain.value = 1.2;
+      this.sfxMaster.connect(compressor);
+
       const windSrc = this.ctx.createBufferSource();
       windSrc.buffer = buffer;
       windSrc.loop = true;
@@ -129,19 +143,37 @@ class ArcticAudio {
 
       windSrc.connect(filter);
       filter.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(compressor);
       windSrc.start();
 
       this.windFilter = filter;
       this.windGain = gain;
 
       this.musicMaster = this.ctx.createGain();
-      this.musicMaster.gain.value = this.muted || this.musicMuted ? 0 : 0.17;
-      this.musicMaster.connect(this.ctx.destination);
+      this.musicMaster.gain.value = this.muted || this.musicMuted ? 0 : 0.2;
+      this.musicMaster.connect(compressor);
       this.startMusicSequencer();
+
+      // Resume audio cleanly whenever Android brings the app back to foreground
+      window.__onAndroidResume = () => {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      };
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
     } catch {
       // Ignore Web Audio failures in restricted environments
     }
+  }
+
+  private getOutNode(): AudioNode | null {
+    if (!this.ctx) return null;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.sfxMaster ?? this.ctx.destination;
   }
 
   private restartSequencer(): void {
@@ -627,79 +659,83 @@ class ArcticAudio {
   }
 
   public playIntroLogoChime(): void {
+    this.unlock();
     if (this.muted || !this.ctx) return;
-    this.playTone(261.63, 1.3, 0.08, 0);
-    this.playTone(392.0, 1.2, 0.07, 0.14);
-    this.playTone(523.25, 1.4, 0.08, 0.28);
-    this.playTone(659.25, 1.6, 0.055, 0.45);
+    this.playTone(261.63, 1.35, 0.16, 0);
+    this.playTone(392.0, 1.25, 0.14, 0.14);
+    this.playTone(523.25, 1.45, 0.16, 0.28);
+    this.playTone(659.25, 1.65, 0.12, 0.45);
   }
 
   public playIntroHeartbeat(): void {
     if (this.muted || !this.ctx) return;
-    this.playTone(64, 0.16, 0.16, 0);
-    this.playTone(52, 0.22, 0.11, 0.22);
+    this.playTone(105, 0.18, 0.22, 0);
+    this.playTone(84, 0.24, 0.16, 0.22);
   }
 
   public playIntroBearRoar(): void {
-    if (this.muted || !this.ctx) return;
+    this.unlock();
+    const out = this.getOutNode();
+    if (this.muted || !this.ctx || !out) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(118, now);
-    osc.frequency.exponentialRampToValueAtTime(72, now + 0.55);
-    osc.frequency.exponentialRampToValueAtTime(50, now + 0.95);
+    osc.frequency.setValueAtTime(168, now);
+    osc.frequency.exponentialRampToValueAtTime(102, now + 0.55);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.95);
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(420, now);
-    filter.frequency.exponentialRampToValueAtTime(150, now + 0.95);
+    filter.frequency.setValueAtTime(680, now);
+    filter.frequency.exponentialRampToValueAtTime(220, now + 0.95);
 
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.12);
+    gain.gain.linearRampToValueAtTime(0.26, now + 0.1);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(out);
     osc.start(now);
     osc.stop(now + 1.0);
 
-    this.playNoiseBurst(0.85, 360, 0.12, 120);
+    this.playNoiseBurst(0.85, 520, 0.22, 180);
   }
 
   public playIntroStartle(): void {
+    this.unlock();
     if (this.muted || !this.ctx) return;
-    this.playTone(110, 0.35, 0.18, 0);
-    this.playTone(330, 0.28, 0.12, 0);
-    this.playTone(466.16, 0.45, 0.09, 0.05);
-    this.playNoiseBurst(0.35, 1100, 0.12, 220);
+    this.playTone(145, 0.35, 0.24, 0);
+    this.playTone(390, 0.3, 0.19, 0);
+    this.playTone(587.33, 0.45, 0.15, 0.05);
+    this.playNoiseBurst(0.35, 1300, 0.18, 280);
   }
 
   /**
    * Synthesizes an urgent human panic scream (formant-filtered pitch sweep + vibrato + breath burst).
    */
   public playPanicScream(): void {
-    if (this.muted || !this.ctx) return;
+    this.unlock();
+    const out = this.getOutNode();
+    if (this.muted || !this.ctx || !out) return;
     const now = this.ctx.currentTime;
     const dur = 0.96;
 
-    // Dual slightly detuned sawtooth oscillators simulating vocal cords under panic strain
     const osc1 = this.ctx.createOscillator();
     osc1.type = 'sawtooth';
-    osc1.frequency.setValueAtTime(410, now);
-    osc1.frequency.exponentialRampToValueAtTime(845, now + 0.16);
-    osc1.frequency.linearRampToValueAtTime(730, now + 0.48);
-    osc1.frequency.exponentialRampToValueAtTime(325, now + dur);
+    osc1.frequency.setValueAtTime(420, now);
+    osc1.frequency.exponentialRampToValueAtTime(860, now + 0.16);
+    osc1.frequency.linearRampToValueAtTime(740, now + 0.48);
+    osc1.frequency.exponentialRampToValueAtTime(340, now + dur);
 
     const osc2 = this.ctx.createOscillator();
     osc2.type = 'sawtooth';
-    osc2.frequency.setValueAtTime(418, now);
-    osc2.frequency.exponentialRampToValueAtTime(862, now + 0.16);
-    osc2.frequency.linearRampToValueAtTime(715, now + 0.48);
-    osc2.frequency.exponentialRampToValueAtTime(312, now + dur);
+    osc2.frequency.setValueAtTime(428, now);
+    osc2.frequency.exponentialRampToValueAtTime(876, now + 0.16);
+    osc2.frequency.linearRampToValueAtTime(726, now + 0.48);
+    osc2.frequency.exponentialRampToValueAtTime(326, now + dur);
 
-    // Subtle frantic vibrato LFO
     const lfo = this.ctx.createOscillator();
     lfo.type = 'sine';
     lfo.frequency.setValueAtTime(11.5, now);
@@ -709,25 +745,24 @@ class ArcticAudio {
     lfoGain.connect(osc1.frequency);
     lfoGain.connect(osc2.frequency);
 
-    // Vocal tract "AAAH" formant filters (F1 + F2)
     const f1 = this.ctx.createBiquadFilter();
     f1.type = 'bandpass';
-    f1.Q.value = 3.2;
-    f1.frequency.setValueAtTime(780, now);
-    f1.frequency.exponentialRampToValueAtTime(1250, now + 0.22);
-    f1.frequency.exponentialRampToValueAtTime(660, now + dur);
+    f1.Q.value = 3.0;
+    f1.frequency.setValueAtTime(800, now);
+    f1.frequency.exponentialRampToValueAtTime(1320, now + 0.22);
+    f1.frequency.exponentialRampToValueAtTime(680, now + dur);
 
     const f2 = this.ctx.createBiquadFilter();
     f2.type = 'bandpass';
-    f2.Q.value = 4.0;
-    f2.frequency.setValueAtTime(1600, now);
-    f2.frequency.exponentialRampToValueAtTime(2250, now + 0.2);
-    f2.frequency.exponentialRampToValueAtTime(1320, now + dur);
+    f2.Q.value = 3.8;
+    f2.frequency.setValueAtTime(1650, now);
+    f2.frequency.exponentialRampToValueAtTime(2350, now + 0.2);
+    f2.frequency.exponentialRampToValueAtTime(1360, now + dur);
 
     const env = this.ctx.createGain();
     env.gain.setValueAtTime(0.001, now);
-    env.gain.linearRampToValueAtTime(0.24, now + 0.06);
-    env.gain.setValueAtTime(0.22, now + 0.42);
+    env.gain.linearRampToValueAtTime(0.36, now + 0.06);
+    env.gain.setValueAtTime(0.32, now + 0.42);
     env.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     osc1.connect(f1);
@@ -736,11 +771,11 @@ class ArcticAudio {
     osc2.connect(f2);
 
     const f2Gain = this.ctx.createGain();
-    f2Gain.gain.value = 0.65;
+    f2Gain.gain.value = 0.72;
     f1.connect(env);
     f2.connect(f2Gain);
     f2Gain.connect(env);
-    env.connect(this.ctx.destination);
+    env.connect(out);
 
     osc1.start(now);
     osc2.start(now);
@@ -749,22 +784,21 @@ class ArcticAudio {
     osc2.stop(now + dur + 0.04);
     lfo.stop(now + dur + 0.04);
 
-    // Breathy rasp layer
     if (this.noiseBuffer) {
       const breath = this.ctx.createBufferSource();
       breath.buffer = this.noiseBuffer;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1950, now);
-      bp.frequency.exponentialRampToValueAtTime(1150, now + dur);
+      bp.frequency.setValueAtTime(2000, now);
+      bp.frequency.exponentialRampToValueAtTime(1180, now + dur);
       bp.Q.value = 1.4;
       const bg = this.ctx.createGain();
       bg.gain.setValueAtTime(0.001, now);
-      bg.gain.linearRampToValueAtTime(0.11, now + 0.05);
+      bg.gain.linearRampToValueAtTime(0.18, now + 0.05);
       bg.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.92);
       breath.connect(bp);
       bp.connect(bg);
-      bg.connect(this.ctx.destination);
+      bg.connect(out);
       breath.start(now, Math.random(), dur + 0.02);
     }
   }
@@ -775,7 +809,13 @@ class ArcticAudio {
     this.introScorePhase = 'logo';
     this.introScoreStep = 0;
     const tick = () => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      if (this.muted || !this.ctx) return;
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+        return;
+      }
+      if (this.ctx.state !== 'running') return;
+      const out = this.sfxMaster ?? this.ctx.destination;
       const s = this.introScoreStep++;
       const now = this.ctx.currentTime;
       const phase = this.introScorePhase;
@@ -785,7 +825,7 @@ class ArcticAudio {
         dur: number,
         vol: number,
         type: OscillatorType = 'sawtooth',
-        cutoff = 650
+        cutoff = 780
       ) => {
         if (!this.ctx) return;
         const osc = this.ctx.createOscillator();
@@ -800,59 +840,55 @@ class ArcticAudio {
         gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
         osc.connect(flt);
         flt.connect(gain);
-        gain.connect(this.ctx.destination);
+        gain.connect(out);
         osc.start(now);
         osc.stop(now + dur + 0.03);
       };
 
       if (phase === 'logo') {
-        if (s % 4 === 0) playSynth(65.41, 1.3, 0.09, 'triangle', 320);
-        if (s % 4 === 0) playSynth(130.81, 1.2, 0.055, 'sine', 450);
-        if (s % 4 === 2) playSynth(196.0, 0.9, 0.04, 'sine', 900);
+        if (s % 4 === 0) playSynth(130.81, 1.3, 0.14, 'triangle', 460);
+        if (s % 4 === 0) playSynth(196.0, 1.15, 0.09, 'sine', 680);
+        if (s % 4 === 2) playSynth(261.63, 0.9, 0.075, 'sine', 1100);
       } else if (phase === 'mystery') {
-        // Dark eerie icy drone + sparse low heartbeat pulse
         if (s % 4 === 0) {
-          playSynth(55.0, 1.15, 0.11, 'triangle', 260);
-          playSynth(110.0, 0.9, 0.04, 'sine', 380);
+          playSynth(110.0, 1.15, 0.15, 'triangle', 420);
+          playSynth(164.81, 0.9, 0.07, 'sine', 560);
         }
         if (s % 4 === 2) {
-          playSynth(58.27, 0.75, 0.07, 'sine', 240); // slight creepy minor 2nd
+          playSynth(116.54, 0.75, 0.1, 'sine', 380);
         }
         if (s % 2 === 1) {
-          this.playTone(329.63, 0.45, 0.024, 0);
+          this.playTone(329.63, 0.45, 0.055, 0);
         }
       } else if (phase === 'tension') {
-        // Rising suspense pulse + dissonant string tremolo
-        playSynth(s % 2 === 0 ? 55.0 : 58.27, 0.28, 0.12, 'sawtooth', 420);
-        if (s % 2 === 0) this.playTone(440, 0.22, 0.032, 0);
-        else this.playTone(466.16, 0.22, 0.03, 0);
+        playSynth(s % 2 === 0 ? 110.0 : 116.54, 0.28, 0.15, 'sawtooth', 640);
+        if (s % 2 === 0) this.playTone(440, 0.22, 0.065, 0);
+        else this.playTone(466.16, 0.22, 0.06, 0);
         if (s % 4 === 0) this.playIntroHeartbeat();
       } else if (phase === 'chase') {
-        // Driving war-drums + intense polar bear chase ostinato!
-        const bassSeq = [55, 55, 65.41, 55, 73.42, 65.41, 58.27, 55];
+        const bassSeq = [110, 110, 130.81, 110, 146.83, 130.81, 116.54, 110];
         const bass = bassSeq[s % bassSeq.length];
-        playSynth(bass, 0.22, 0.16, 'sawtooth', 780);
-        // Kick/war drum hit on every beat
+        playSynth(bass, 0.22, 0.2, 'sawtooth', 980);
         const kick = this.ctx.createOscillator();
         kick.type = 'sine';
-        kick.frequency.setValueAtTime(s % 2 === 0 ? 120 : 88, now);
-        kick.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+        kick.frequency.setValueAtTime(s % 2 === 0 ? 145 : 108, now);
+        kick.frequency.exponentialRampToValueAtTime(46, now + 0.16);
         const kGain = this.ctx.createGain();
-        kGain.gain.setValueAtTime(s % 2 === 0 ? 0.22 : 0.13, now);
+        kGain.gain.setValueAtTime(s % 2 === 0 ? 0.28 : 0.18, now);
         kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
         kick.connect(kGain);
-        kGain.connect(this.ctx.destination);
+        kGain.connect(out);
         kick.start(now);
         kick.stop(now + 0.2);
 
         if (s % 4 === 0) {
-          playSynth(220, 0.4, 0.055, 'sawtooth', 1200);
-          playSynth(233.08, 0.4, 0.04, 'sawtooth', 1050);
+          playSynth(220, 0.4, 0.095, 'sawtooth', 1400);
+          playSynth(233.08, 0.4, 0.075, 'sawtooth', 1200);
         }
-        this.playNoiseBurst(0.09, 1400, 0.045, 500);
+        this.playNoiseBurst(0.09, 1500, 0.075, 520);
       } else if (phase === 'impact') {
         if (s % 6 === 0) {
-          playSynth(48.99, 0.9, 0.12, 'triangle', 280);
+          playSynth(98.0, 0.9, 0.16, 'triangle', 420);
         }
       }
     };
@@ -881,6 +917,8 @@ class ArcticAudio {
 
   private playTone(freq: number, dur: number, vol: number, delay = 0): void {
     if (!this.ctx) return;
+    const out = this.getOutNode();
+    if (!out) return;
     const now = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -892,13 +930,15 @@ class ArcticAudio {
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(out);
     osc.start(now);
     osc.stop(now + dur + 0.02);
   }
 
   private playNoiseBurst(dur: number, startFreq: number, vol: number, endFreq?: number): void {
     if (!this.ctx || !this.noiseBuffer) return;
+    const out = this.getOutNode();
+    if (!out) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -916,7 +956,7 @@ class ArcticAudio {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(out);
     src.start(now, Math.random(), dur + 0.02);
   }
 }

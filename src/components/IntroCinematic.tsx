@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { audio } from '../game/audio';
 import { INTRO_SCRIPT } from '../game/i18n';
+import { speakText, stopTTS, warmUpTTS } from '../game/tts';
 import type { Language } from '../game/types';
 
 interface IntroCinematicProps {
@@ -51,15 +52,6 @@ function addRoundRect(
   ctx.closePath();
 }
 
-function stopSpeech(): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-  } catch {
-    // Ignore
-  }
-}
-
 interface NarrationCue {
   id: string;
   text: string;
@@ -104,60 +96,43 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
   const lastSpokenIdRef = useRef<string>('');
   const [muted, setMuted] = useState(() => audio.isMuted());
   const [audioHint, setAudioHint] = useState(false);
+  const [missingVoiceHint, setMissingVoiceHint] = useState(false);
   const [subtitle, setSubtitle] = useState('');
   const [subtitleColor, setSubtitleColor] = useState('#e0f2fe');
   const [fadeOut, setFadeOut] = useState(false);
 
   const speakCue = (cue: NarrationCue, force = false) => {
-    if (mutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (mutedRef.current) return;
     if (!force && lastSpokenIdRef.current === cue.id) return;
-    // Never chop off an active sentence unless forced by a direct tap replay
+    // Never chop off an active sentence unless forced (urgent beats or tap replay)
     if (!force && speakingRef.current) return;
-    try {
-      const synth = window.speechSynthesis;
-      if (force) synth.cancel();
-      const utter = new SpeechSynthesisUtterance(cue.text);
-      utter.lang = script.speechLang;
-      utter.pitch = cue.pitch;
-      utter.rate = cue.rate;
-      utter.volume = 1;
-      const voices = synth.getVoices ? synth.getVoices() : [];
-      const chosenVoice =
-        language === 'ar'
-          ? voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ||
-            voices.find((v) => v.lang.toLowerCase().startsWith('ar-001')) ||
-            voices.find((v) => v.lang.toLowerCase().startsWith('ar'))
-          : voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
-            voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
-            voices.find((v) => v.lang.toLowerCase().startsWith('en'));
-      if (chosenVoice) {
-        utter.voice = chosenVoice;
-        utter.lang = chosenVoice.lang;
-      }
-      speakingRef.current = true;
-      lastSpokenIdRef.current = cue.id;
-      const clearSpeaking = () => {
+    if (force) stopTTS();
+    speakingRef.current = true;
+    lastSpokenIdRef.current = cue.id;
+    speakText({
+      id: cue.id,
+      text: cue.text,
+      language,
+      pitch: cue.pitch,
+      rate: cue.rate,
+      onStart: () => {
+        speakingRef.current = true;
+      },
+      onEnd: () => {
         speakingRef.current = false;
-      };
-      utter.onend = clearSpeaking;
-      utter.onerror = clearSpeaking;
-      synth.speak(utter);
-    } catch {
-      speakingRef.current = false;
-    }
+      },
+      onMissingVoice: () => {
+        speakingRef.current = false;
+        setMissingVoiceHint(true);
+      },
+    });
   };
 
   const unlockNarrationAndMusic = (replayCurrentBeat = false) => {
     audio.unlock();
     audio.startIntroScore();
+    warmUpTTS();
     setAudioHint(false);
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.getVoices();
-      } catch {
-        // Ignore
-      }
-    }
     if (replayCurrentBeat && !mutedRef.current) {
       const t = (performance.now() - startTimeRef.current) / 1000;
       if (t < 5.0) speakCue(CUES.logo, true);
@@ -171,7 +146,7 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
     if (completedRef.current) return;
     completedRef.current = true;
     audio.stopIntroScore();
-    stopSpeech();
+    stopTTS();
     setFadeOut(true);
     window.setTimeout(() => {
       onComplete();
@@ -187,6 +162,7 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
       return;
     }
 
+    warmUpTTS();
     audio.startIntroScore();
     const checkRunning = () => {
       try {
@@ -255,10 +231,10 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
     let activeSub = '';
     const queuedCues = new Set<string>();
 
-    const triggerCueOnce = (cue: NarrationCue) => {
+    const triggerCueOnce = (cue: NarrationCue, force = false) => {
       if (queuedCues.has(cue.id)) return;
       queuedCues.add(cue.id);
-      speakCue(cue, false);
+      speakCue(cue, force);
     };
 
     const setSubIfChanged = (text: string, color = '#e0f2fe') => {
@@ -975,9 +951,10 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
       else if (t < 23.6) setMusicPhase('chase');
       else setMusicPhase('impact');
 
-      if (t >= 9.3) triggerCueOnce(CUES.wake);
+      if (t >= 9.3) triggerCueOnce(CUES.wake, false);
       if (t >= 14.05) {
-        triggerCueOnce(CUES.danger);
+        // Force urgent danger cue so slower TTS voices never skip it
+        triggerCueOnce(CUES.danger, true);
         if (!cueRoar && t >= 14.85) {
           cueRoar = true;
           audio.playIntroBearRoar();
@@ -989,7 +966,8 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
         audio.playPanicScream();
       }
       if (t >= 19.2) {
-        triggerCueOnce(CUES.flee);
+        // Force urgent flee cue so it always plays as he runs away
+        triggerCueOnce(CUES.flee, true);
       }
 
       if (t < 5.2) {
@@ -1128,7 +1106,7 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
       cancelAnimationFrame(rafId);
       if (orientTimer !== null) window.clearTimeout(orientTimer);
       audio.stopIntroScore();
-      stopSpeech();
+      stopTTS();
       window.removeEventListener('resize', resize);
       window.removeEventListener('orientationchange', handleOrientation);
       window.visualViewport?.removeEventListener('resize', resize);
@@ -1140,7 +1118,7 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
     const next = audio.toggleMute();
     mutedRef.current = next;
     setMuted(next);
-    if (next) stopSpeech();
+    if (next) stopTTS();
   };
 
   return (
@@ -1202,6 +1180,33 @@ export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
         >
           {script.enableAudio}
         </button>
+      )}
+
+      {missingVoiceHint && !audioHint && !muted && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '104px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '8px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'rgba(15, 23, 42, 0.9)',
+            border: '1px solid rgba(251, 191, 36, 0.55)',
+            color: '#fde68a',
+            fontFamily: 'Cairo, Tajawal, sans-serif',
+            fontWeight: 700,
+            fontSize: '12px',
+            maxWidth: '90vw',
+            textAlign: 'center',
+            pointerEvents: 'none',
+            zIndex: 61,
+          }}
+        >
+          {language === 'ar'
+            ? 'ثبّت حزمة الصوت العربي من إعدادات الجهاز لسماع التعليق'
+            : 'Install a speech voice pack in device settings for narration'}
+        </div>
       )}
 
       {subtitle && (
