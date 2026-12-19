@@ -31,6 +31,9 @@ class ArcticAudio {
   private musicMuted = false;
   private initialized = false;
   private lastStepTime = 0;
+  private introScoreTimer: number | null = null;
+  private introScorePhase: 'logo' | 'mystery' | 'tension' | 'chase' | 'impact' = 'logo';
+  private introScoreStep = 0;
 
   public isMuted(): boolean {
     return this.muted;
@@ -673,7 +676,110 @@ class ArcticAudio {
     this.playNoiseBurst(0.35, 1100, 0.12, 220);
   }
 
+  public startIntroScore(): void {
+    this.unlock();
+    this.stopIntroScore();
+    this.introScorePhase = 'logo';
+    this.introScoreStep = 0;
+    const tick = () => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const s = this.introScoreStep++;
+      const now = this.ctx.currentTime;
+      const phase = this.introScorePhase;
+
+      const playSynth = (
+        freq: number,
+        dur: number,
+        vol: number,
+        type: OscillatorType = 'sawtooth',
+        cutoff = 650
+      ) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        const flt = this.ctx.createBiquadFilter();
+        flt.type = 'lowpass';
+        flt.frequency.setValueAtTime(cutoff, now);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(flt);
+        flt.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.03);
+      };
+
+      if (phase === 'logo') {
+        if (s % 4 === 0) playSynth(65.41, 1.3, 0.09, 'triangle', 320);
+        if (s % 4 === 0) playSynth(130.81, 1.2, 0.055, 'sine', 450);
+        if (s % 4 === 2) playSynth(196.0, 0.9, 0.04, 'sine', 900);
+      } else if (phase === 'mystery') {
+        // Dark eerie icy drone + sparse low heartbeat pulse
+        if (s % 4 === 0) {
+          playSynth(55.0, 1.15, 0.11, 'triangle', 260);
+          playSynth(110.0, 0.9, 0.04, 'sine', 380);
+        }
+        if (s % 4 === 2) {
+          playSynth(58.27, 0.75, 0.07, 'sine', 240); // slight creepy minor 2nd
+        }
+        if (s % 2 === 1) {
+          this.playTone(329.63, 0.45, 0.024, 0);
+        }
+      } else if (phase === 'tension') {
+        // Rising suspense pulse + dissonant string tremolo
+        playSynth(s % 2 === 0 ? 55.0 : 58.27, 0.28, 0.12, 'sawtooth', 420);
+        if (s % 2 === 0) this.playTone(440, 0.22, 0.032, 0);
+        else this.playTone(466.16, 0.22, 0.03, 0);
+        if (s % 4 === 0) this.playIntroHeartbeat();
+      } else if (phase === 'chase') {
+        // Driving war-drums + intense polar bear chase ostinato!
+        const bassSeq = [55, 55, 65.41, 55, 73.42, 65.41, 58.27, 55];
+        const bass = bassSeq[s % bassSeq.length];
+        playSynth(bass, 0.22, 0.16, 'sawtooth', 780);
+        // Kick/war drum hit on every beat
+        const kick = this.ctx.createOscillator();
+        kick.type = 'sine';
+        kick.frequency.setValueAtTime(s % 2 === 0 ? 120 : 88, now);
+        kick.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+        const kGain = this.ctx.createGain();
+        kGain.gain.setValueAtTime(s % 2 === 0 ? 0.22 : 0.13, now);
+        kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        kick.connect(kGain);
+        kGain.connect(this.ctx.destination);
+        kick.start(now);
+        kick.stop(now + 0.2);
+
+        if (s % 4 === 0) {
+          playSynth(220, 0.4, 0.055, 'sawtooth', 1200);
+          playSynth(233.08, 0.4, 0.04, 'sawtooth', 1050);
+        }
+        this.playNoiseBurst(0.09, 1400, 0.045, 500);
+      } else if (phase === 'impact') {
+        if (s % 6 === 0) {
+          playSynth(48.99, 0.9, 0.12, 'triangle', 280);
+        }
+      }
+    };
+    tick();
+    this.introScoreTimer = window.setInterval(tick, 260);
+  }
+
+  public setIntroScorePhase(phase: 'logo' | 'mystery' | 'tension' | 'chase' | 'impact'): void {
+    this.introScorePhase = phase;
+  }
+
+  public stopIntroScore(): void {
+    if (this.introScoreTimer !== null) {
+      window.clearInterval(this.introScoreTimer);
+      this.introScoreTimer = null;
+    }
+  }
+
   public dispose(): void {
+    this.stopIntroScore();
     if (this.musicTimer !== null) {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;

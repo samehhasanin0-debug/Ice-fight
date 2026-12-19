@@ -47,7 +47,12 @@ jobs:
               xml = xml.replace(/<application\b/, "<application android:usesCleartextTraffic=\"true\"");
             }
             if (!/android:screenOrientation\s*=/.test(xml)) {
-              xml = xml.replace(/<activity\b/, "<activity android:screenOrientation=\"sensorLandscape\"");
+              xml = xml.replace(/<activity\b/, "<activity android:screenOrientation=\"fullSensor\"");
+            } else {
+              xml = xml.replace(/android:screenOrientation="[^"]*"/, "android:screenOrientation=\"fullSensor\"");
+            }
+            if (!xml.includes("android.intent.action.TTS_SERVICE")) {
+              xml = xml.replace("</manifest>", "  <queries>\n    <intent>\n      <action android:name=\"android.intent.action.TTS_SERVICE\" />\n    </intent>\n  </queries>\n</manifest>");
             }
             fs.writeFileSync(manifestPath, xml);
 

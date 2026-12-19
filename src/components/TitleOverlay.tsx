@@ -38,9 +38,11 @@ export function TitleOverlay({
   onReplayIntro,
 }: TitleOverlayProps) {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-7 pointer-events-none">
+    <div
+      className="fixed inset-0 z-20 flex flex-col justify-between gap-2 p-3 sm:p-6 full-viewport overflow-y-auto pointer-events-none"
+    >
       {/* Minimal top strip */}
-      <div className="flex items-center justify-between gap-2 pt-safe">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-safe shrink-0">
         <div className="flex items-center gap-2.5 text-xs sm:text-sm text-white/90 font-medium bg-[rgba(10,22,36,0.58)] px-3 py-1.5 rounded-lg border border-white/15">
           <span className="tabular-nums">أعلى نقاط: {highScore}</span>
           <span aria-hidden="true" className="text-white/40">·</span>

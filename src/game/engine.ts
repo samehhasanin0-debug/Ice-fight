@@ -2141,8 +2141,12 @@ export class ArcticSurvivalEngine {
     if (this.callouts.length > 8) this.callouts.shift();
   }
 
+  private orientationTimer: number | null = null;
+
   private attachListeners(): void {
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
@@ -2154,10 +2158,20 @@ export class ArcticSurvivalEngine {
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
   }
 
+  private handleOrientationChange = (): void => {
+    this.handleResize();
+    if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
+    this.orientationTimer = window.setTimeout(() => {
+      this.orientationTimer = null;
+      this.handleResize();
+    }, 180);
+  };
+
   private handleResize = (): void => {
     if (this.disposed) return;
-    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
-    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
+    const vv = window.visualViewport;
+    const w = Math.max(1, this.container.clientWidth || vv?.width || window.innerWidth || 1280);
+    const h = Math.max(1, this.container.clientHeight || vv?.height || window.innerHeight || 720);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -3591,7 +3605,13 @@ export class ArcticSurvivalEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = null;
+    }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);

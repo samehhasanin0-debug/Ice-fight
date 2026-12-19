@@ -6,7 +6,7 @@ interface IntroCinematicProps {
   onComplete: () => void;
 }
 
-const TOTAL_DURATION = 11.8;
+const TOTAL_DURATION = 24.8;
 
 function clamp(v: number, min = 0, max = 1): number {
   return Math.max(min, Math.min(max, v));
@@ -15,6 +15,11 @@ function clamp(v: number, min = 0, max = 1): number {
 function easeOutCubic(t: number): number {
   const c = clamp(t);
   return 1 - Math.pow(1 - c, 3);
+}
+
+function easeInCubic(t: number): number {
+  const c = clamp(t);
+  return c * c * c;
 }
 
 function easeInOutCubic(t: number): number {
@@ -43,6 +48,49 @@ function addRoundRect(
   ctx.closePath();
 }
 
+function stopSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore
+  }
+}
+
+interface NarrationCue {
+  id: string;
+  text: string;
+  pitch: number;
+  rate: number;
+}
+
+const CUES: Record<'logo' | 'wake' | 'danger' | 'flee', NarrationCue> = {
+  logo: {
+    id: 'logo',
+    text: 'منصة صراع للألعاب، تقدم تجربة البقاء القطبية.',
+    pitch: 0.9,
+    rate: 0.9,
+  },
+  wake: {
+    id: 'wake',
+    text: 'أين أنا؟ الجو شديد البرودة هنا!',
+    pitch: 0.94,
+    rate: 0.9,
+  },
+  danger: {
+    id: 'danger',
+    text: 'خطر! دببة قطبية تندفع نحوك من بعيد!',
+    pitch: 0.88,
+    rate: 0.96,
+  },
+  flee: {
+    id: 'flee',
+    text: 'اهرب! استيقظ وواجه صراع الحياة!',
+    pitch: 0.85,
+    rate: 0.98,
+  },
+};
+
 interface SnowFlake {
   x: number;
   y: number;
@@ -62,29 +110,90 @@ interface BearState {
 }
 
 /**
- * Pure 2D Canvas cinematic intro sequence (60fps, zero video bloat, works offline on Android 10 WebView):
- * 1) 0.0–2.8s: Studio/platform emblem splash
- * 2) 2.8–5.2s: Pitch dark -> small spotlight circle opens on sleeping man waking up
- * 3) 5.2–7.4s: Man turns head right & left nervously
- * 4) 7.4–10.2s: Spotlight expands wide revealing arctic ice, aurora, mountains & charging polar bears
- * 5) 10.2–11.8s: Man springs up startled in panic -> smooth fade directly into live 3D game
+ * Unhurried ~24.8s 2D Canvas cinematic intro with speech-synced pacing:
+ * - 0.0–5.2s : Studio/platform logo splash + full spoken intro line
+ * - 5.2–9.2s : Darkness -> small spotlight slowly opens on sleeping man waking up
+ * - 9.2–13.8s: Man slowly looks right then left in suspense + full spoken line
+ * - 13.8–19.2s: Spotlight expands revealing arctic ice, aurora, mountains & charging polar bears + full spoken line
+ * - 19.2–24.8s: Startled jump -> man sprints frantically STRAIGHT TOWARD THE SCREEN while bears chase behind -> seamless game reveal
  */
 export function IntroCinematic({ onComplete }: IntroCinematicProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const completedRef = useRef(false);
   const mutedRef = useRef(audio.isMuted());
+  const startTimeRef = useRef<number>(performance.now());
+  const speakingRef = useRef<boolean>(false);
+  const lastSpokenIdRef = useRef<string>('');
   const [muted, setMuted] = useState(() => audio.isMuted());
+  const [audioHint, setAudioHint] = useState(true);
   const [subtitle, setSubtitle] = useState('');
   const [subtitleColor, setSubtitleColor] = useState('#e0f2fe');
   const [fadeOut, setFadeOut] = useState(false);
 
+  const speakCue = (cue: NarrationCue, force = false) => {
+    if (mutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!force && lastSpokenIdRef.current === cue.id) return;
+    // Never chop off an active Arabic sentence unless forced by a direct tap replay
+    if (!force && speakingRef.current) return;
+    try {
+      const synth = window.speechSynthesis;
+      if (force) synth.cancel();
+      const utter = new SpeechSynthesisUtterance(cue.text);
+      utter.lang = 'ar-SA';
+      utter.pitch = cue.pitch;
+      utter.rate = cue.rate;
+      utter.volume = 1;
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const arVoice =
+        voices.find((v) => v.lang.toLowerCase().startsWith('ar-eg')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
+      if (arVoice) {
+        utter.voice = arVoice;
+        utter.lang = arVoice.lang;
+      }
+      speakingRef.current = true;
+      lastSpokenIdRef.current = cue.id;
+      const clearSpeaking = () => {
+        speakingRef.current = false;
+      };
+      utter.onend = clearSpeaking;
+      utter.onerror = clearSpeaking;
+      synth.speak(utter);
+    } catch {
+      speakingRef.current = false;
+    }
+  };
+
+  const unlockNarrationAndMusic = (replayCurrentBeat = false) => {
+    audio.unlock();
+    audio.startIntroScore();
+    setAudioHint(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // Ignore
+      }
+    }
+    if (replayCurrentBeat && !mutedRef.current) {
+      const t = (performance.now() - startTimeRef.current) / 1000;
+      if (t < 5.0) speakCue(CUES.logo, true);
+      else if (t >= 9.2 && t < 13.8) speakCue(CUES.wake, true);
+      else if (t >= 14.0 && t < 19.2) speakCue(CUES.danger, true);
+      else if (t >= 19.2) speakCue(CUES.flee, true);
+    }
+  };
+
   const finishIntro = () => {
     if (completedRef.current) return;
     completedRef.current = true;
+    audio.stopIntroScore();
+    stopSpeech();
     setFadeOut(true);
     window.setTimeout(() => {
       onComplete();
-    }, 320);
+    }, 340);
   };
 
   useEffect(() => {
@@ -96,23 +205,48 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       return;
     }
 
+    audio.startIntroScore();
+    const checkRunning = () => {
+      try {
+        const ctxState = (audio as unknown as { ctx?: AudioContext }).ctx?.state;
+        if (ctxState === 'running') setAudioHint(false);
+      } catch {
+        // Ignore
+      }
+    };
+    window.setTimeout(checkRunning, 180);
+
     let width = 1280;
     let height = 720;
+    let orientTimer: number | null = null;
+
     const resize = () => {
-      width = Math.max(1, window.innerWidth || 1280);
-      height = Math.max(1, window.innerHeight || 720);
+      const vv = window.visualViewport;
+      width = Math.max(1, Math.round(vv?.width || window.innerWidth || 1280));
+      height = Math.max(1, Math.round(vv?.height || window.innerHeight || 720));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
+
+    const handleOrientation = () => {
+      resize();
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
+      orientTimer = window.setTimeout(() => {
+        orientTimer = null;
+        resize();
+      }, 180);
+    };
+
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', handleOrientation);
+    window.visualViewport?.addEventListener('resize', resize);
 
-    // Pre-generate deterministic snow flakes
-    const snow: SnowFlake[] = Array.from({ length: 110 }, (_, i) => ({
+    const snow: SnowFlake[] = Array.from({ length: 120 }, (_, i) => ({
       x: ((i * 197) % 1000) / 1000,
       y: ((i * 353) % 1000) / 1000,
       r: 1.1 + (i % 4) * 0.75,
@@ -121,23 +255,28 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       a: 0.28 + (i % 5) * 0.13,
     }));
 
-    // 3 charging polar bears coming from left horizon, right horizon, and center-left
     const bears: BearState[] = [
-      { startX: -0.36, endX: -0.17, startY: -0.05, endY: 0.05, phase: 0.0, scaleBase: 0.95 },
-      { startX: 0.38, endX: 0.18, startY: -0.06, endY: 0.04, phase: 1.9, scaleBase: 1.0 },
-      { startX: -0.06, endX: 0.03, startY: -0.09, endY: 0.02, phase: 3.4, scaleBase: 0.88 },
+      { startX: -0.38, endX: -0.19, startY: -0.05, endY: 0.1, phase: 0.0, scaleBase: 0.96 },
+      { startX: 0.39, endX: 0.2, startY: -0.06, endY: 0.09, phase: 1.9, scaleBase: 1.02 },
+      { startX: -0.05, endX: 0.02, startY: -0.09, endY: 0.07, phase: 3.4, scaleBase: 0.9 },
     ];
 
-    let startTime = performance.now();
-    let lastTime = startTime;
+    startTimeRef.current = performance.now();
+    let lastTime = startTimeRef.current;
     let rafId = 0;
 
-    let cueLogo = false;
-    let cueBeat1 = false;
-    let cueBeat2 = false;
+    let cueLogoSfx = false;
     let cueRoar = false;
-    let cueStartle = false;
+    let cueStartleSfx = false;
+    let cuePhase = '';
     let activeSub = '';
+    const queuedCues = new Set<string>();
+
+    const triggerCueOnce = (cue: NarrationCue) => {
+      if (queuedCues.has(cue.id)) return;
+      queuedCues.add(cue.id);
+      speakCue(cue, false);
+    };
 
     const setSubIfChanged = (text: string, color = '#e0f2fe') => {
       if (activeSub !== text) {
@@ -147,8 +286,14 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       }
     };
 
+    const setMusicPhase = (p: 'logo' | 'mystery' | 'tension' | 'chase' | 'impact') => {
+      if (cuePhase !== p) {
+        cuePhase = p;
+        audio.setIntroScorePhase(p);
+      }
+    };
+
     const drawLogoSplash = (t: number) => {
-      // Deep arctic night background
       const bg = ctx.createRadialGradient(
         width * 0.5,
         height * 0.46,
@@ -163,9 +308,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, width, height);
 
-      // Soft ambient snow
       ctx.fillStyle = '#dbeafe';
-      for (let i = 0; i < 45; i++) {
+      for (let i = 0; i < 50; i++) {
         const f = snow[i];
         ctx.globalAlpha = f.a * 0.35;
         ctx.beginPath();
@@ -174,27 +318,26 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       }
       ctx.globalAlpha = 1;
 
-      const fadeIn = easeOutCubic(t / 0.7);
-      const fadeOutLogo = t > 2.15 ? 1 - easeInOutCubic((t - 2.15) / 0.65) : 1;
+      const fadeIn = easeOutCubic(t / 1.0);
+      const fadeOutLogo = t > 4.2 ? 1 - easeInOutCubic((t - 4.2) / 1.0) : 1;
       const alpha = fadeIn * fadeOutLogo;
-      const scale = lerp(0.86, 1.0, easeOutCubic(t / 0.9));
+      const baseScale = clamp(Math.min(width, height) / 560, 0.72, 1.15);
+      const scale = baseScale * lerp(0.84, 1.0, easeOutCubic(t / 1.4));
 
       ctx.save();
-      ctx.translate(width * 0.5, height * 0.47);
+      ctx.translate(width * 0.5, height * 0.46);
       ctx.scale(scale, scale);
       ctx.globalAlpha = alpha;
 
-      // Glowing emblem aura
-      const aura = ctx.createRadialGradient(0, -18, 6, 0, -18, 120);
-      aura.addColorStop(0, 'rgba(56,189,248,0.38)');
-      aura.addColorStop(0.55, 'rgba(245,158,11,0.12)');
+      const aura = ctx.createRadialGradient(0, -18, 6, 0, -18, 128);
+      aura.addColorStop(0, 'rgba(56,189,248,0.4)');
+      aura.addColorStop(0.55, 'rgba(245,158,11,0.14)');
       aura.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(0, -18, 120, 0, Math.PI * 2);
+      ctx.arc(0, -18, 128, 0, Math.PI * 2);
       ctx.fill();
 
-      // Shield hexagon emblem
       ctx.beginPath();
       ctx.moveTo(0, -82);
       ctx.lineTo(54, -52);
@@ -216,7 +359,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.strokeStyle = borderGrad;
       ctx.stroke();
 
-      // Stylized twin ice peaks inside shield
       ctx.beginPath();
       ctx.moveTo(-36, -6);
       ctx.lineTo(-10, -48);
@@ -230,7 +372,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillStyle = peakGrad;
       ctx.fill();
 
-      // Amber flame accent at base of peak
       ctx.beginPath();
       ctx.moveTo(0, -24);
       ctx.quadraticCurveTo(14, -8, 0, 14);
@@ -242,8 +383,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillStyle = flameGrad;
       ctx.fill();
 
-      // Moving light sweep across shield
-      const sweepPos = lerp(-120, 120, clamp((t - 0.5) / 1.2));
+      const sweepPos = lerp(-120, 120, clamp((t - 0.9) / 1.8));
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(0, -82);
@@ -260,7 +400,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillRect(-14, -90, 28, 180);
       ctx.restore();
 
-      // Studio / Platform wordmark
       ctx.textAlign = 'center';
       ctx.fillStyle = '#f8fafc';
       ctx.font = '800 32px Cairo, Tajawal, sans-serif';
@@ -270,8 +409,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.font = '600 15px Tajawal, Cairo, sans-serif';
       ctx.fillText('تُقدّم تجربة البقاء القطبية', 0, 110);
 
-      // Subtle glowing divider bar
-      const barW = 140 * easeOutCubic(t / 1.1);
+      const barW = 150 * easeOutCubic(t / 1.8);
       ctx.fillStyle = '#f59e0b';
       ctx.fillRect(-barW / 2, 124, barW, 2.5);
 
@@ -279,9 +417,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
     };
 
     const drawArcticWorld = (t: number, expandProgress: number) => {
-      const horizonY = height * 0.48;
+      const horizonY = height * 0.46;
 
-      // Sky gradient (dark polar night with subtle cyan dawn)
       const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
       sky.addColorStop(0, '#040a16');
       sky.addColorStop(0.55, '#0c233f');
@@ -289,14 +426,13 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, width, horizonY + 4);
 
-      // Animated Aurora Borealis ribbons
       ctx.save();
       for (let r = 0; r < 2; r++) {
         ctx.beginPath();
         const baseY = horizonY * (0.34 + r * 0.17);
         ctx.moveTo(0, baseY);
         for (let x = 0; x <= width; x += 36) {
-          const wave = Math.sin(x * 0.004 + t * (0.7 + r * 0.3) + r * 2.1) * 26;
+          const wave = Math.sin(x * 0.004 + t * (0.65 + r * 0.25) + r * 2.1) * 26;
           ctx.lineTo(x, baseY + wave);
         }
         ctx.lineTo(width, baseY - 58);
@@ -311,7 +447,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       }
       ctx.restore();
 
-      // Distant jagged glacial mountain range
       ctx.fillStyle = '#183450';
       ctx.beginPath();
       ctx.moveTo(0, horizonY);
@@ -336,7 +471,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.closePath();
       ctx.fill();
 
-      // Crisp sunlit snow facets on mountain ridges
       ctx.fillStyle = 'rgba(203,230,252,0.34)';
       for (let i = 1; i < peaks.length - 1; i += 2) {
         const [px, py] = peaks[i];
@@ -349,7 +483,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
       }
 
-      // Snow plain ground with cool depth gradient
       const ground = ctx.createLinearGradient(0, horizonY, 0, height);
       ground.addColorStop(0, '#7aa4c4');
       ground.addColorStop(0.28, '#9ec3de');
@@ -358,7 +491,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.fillStyle = ground;
       ctx.fillRect(0, horizonY, width, height - horizonY);
 
-      // Subtle ice cracks & snow drifts on ground
       ctx.strokeStyle = 'rgba(255,255,255,0.28)';
       ctx.lineWidth = 2;
       for (let i = 0; i < 6; i++) {
@@ -369,7 +501,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.stroke();
       }
 
-      // Distant snow-covered pine silhouettes flanking left & right
       const drawPine = (x: number, y: number, sc: number) => {
         ctx.save();
         ctx.translate(x, y);
@@ -387,7 +518,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.lineTo(-36, 0);
         ctx.closePath();
         ctx.fill();
-        // Snow cap
         ctx.fillStyle = '#dbeafe';
         ctx.beginPath();
         ctx.moveTo(0, -90);
@@ -398,8 +528,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
         ctx.restore();
       };
-      if (expandProgress > 0.08) {
-        const treeAlpha = clamp((expandProgress - 0.08) * 1.4);
+      if (expandProgress > 0.06) {
+        const treeAlpha = clamp((expandProgress - 0.06) * 1.4);
         ctx.save();
         ctx.globalAlpha = treeAlpha;
         drawPine(width * 0.08, horizonY + height * 0.04, 0.85);
@@ -418,13 +548,11 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       const bob = Math.abs(Math.sin(runPhase)) * 6;
       const stride = Math.sin(runPhase) * 11;
 
-      // Ground contact shadow
       ctx.fillStyle = 'rgba(15,35,60,0.34)';
       ctx.beginPath();
       ctx.ellipse(0, 28, 34, 8, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Kicked-up snow puff behind paws
       ctx.fillStyle = 'rgba(241,245,249,0.68)';
       for (let i = 0; i < 3; i++) {
         const px = -14 + i * 14 + Math.cos(runPhase + i) * 5;
@@ -434,14 +562,12 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
       }
 
-      // Back running legs
       ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
       addRoundRect(ctx, -22, 6 - bob + stride * 0.4, 13, 24, 6);
       addRoundRect(ctx, 9, 6 - bob - stride * 0.4, 13, 24, 6);
       ctx.fill();
 
-      // Massive muscular white/blue-shaded polar bear torso charging forward
       const bodyGrad = ctx.createRadialGradient(-4, -12 - bob, 4, 0, -4 - bob, 36);
       bodyGrad.addColorStop(0, '#f8fafc');
       bodyGrad.addColorStop(0.65, '#dbe7f3');
@@ -451,26 +577,22 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.ellipse(0, -4 - bob, 31, 22, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Front charging paws
       ctx.fillStyle = '#f1f5f9';
       ctx.beginPath();
       addRoundRect(ctx, -18, 8 - bob - stride * 0.55, 13, 22, 6);
       addRoundRect(ctx, 5, 8 - bob + stride * 0.55, 13, 22, 6);
       ctx.fill();
 
-      // Bear head facing viewer slightly lowered (charging stance)
       ctx.fillStyle = '#f8fafc';
       ctx.beginPath();
       ctx.ellipse(0, -14 - bob, 16, 14, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Rounded ears
       ctx.beginPath();
       ctx.arc(-11, -24 - bob, 5, 0, Math.PI * 2);
       ctx.arc(11, -24 - bob, 5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Snout & dark nose
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
       ctx.ellipse(0, -10 - bob, 8.5, 6.5, 0, 0, Math.PI * 2);
@@ -480,7 +602,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.ellipse(0, -11 - bob, 3.6, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Fierce glowing amber/red eyes
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.arc(-6, -16 - bob, 2.2, 0, Math.PI * 2);
@@ -492,7 +613,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.arc(6, -16 - bob, 1.0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Open roaring mouth as bear gets closer
       ctx.fillStyle = '#7f1d1d';
       ctx.beginPath();
       ctx.ellipse(0, -5 - bob, 5, 3.2, 0, 0, Math.PI * 2);
@@ -501,77 +621,143 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.restore();
     };
 
-    const drawSurvivor = (
-      cx: number,
-      cy: number,
-      t: number,
-      sc: number
-    ) => {
-      // Timeline inside acts 2-5:
-      // 2.8–5.0: Sleeping curled -> pushing up to sitting
-      // 5.0–7.4: Sitting looking right (+1) then left (-1)
-      // 7.4–10.2: Uneasy watching bears approach
-      // 10.2–11.8: Jumps up startled in panic!
-      const wakeP = easeInOutCubic((t - 3.6) / 1.4);
-      const lookRightP = easeInOutCubic((t - 5.2) / 0.65);
-      const lookLeftP = easeInOutCubic((t - 6.1) / 0.75);
-      const lookCenterP = easeInOutCubic((t - 7.1) / 0.55);
-      const jumpP = easeOutCubic((t - 10.15) / 0.42);
-      const panicTremble = t > 10.15 ? Math.sin(t * 58) * 3.5 * clamp((t - 10.15) / 0.12) : 0;
+    const drawSurvivor = (cx: number, cy: number, t: number, baseScale: number) => {
+      // Unhurried cinematic beat timeline:
+      // 5.2–9.0  : Sleeping curled -> slowly pushes up to sitting upright
+      // 9.0–13.8 : Looks right (holds), then slowly looks left (holds), then center
+      // 13.8–19.2: Watches charging polar bears approaching in rising dread
+      // 19.2–20.0: Startled jump up in panic ("!")
+      // 20.0–24.8: FRANTIC SPRINT STRAIGHT TOWARD THE SCREEN (scales 1.0x -> 3.4x!)
+      const wakeP = easeInOutCubic((t - 6.4) / 2.3);
+      const lookRightP = easeInOutCubic((t - 9.2) / 0.9);
+      const lookLeftP = easeInOutCubic((t - 11.2) / 1.1);
+      const lookCenterP = easeInOutCubic((t - 13.2) / 0.8);
+      const jumpP = easeOutCubic((t - 19.2) / 0.5);
+      const sprintP = easeInCubic((t - 19.85) / 4.2);
+      const isSprinting = t >= 19.85;
+      const runCycle = (t - 19.85) * 14.5;
 
-      let headTurn = 0; // -1 left, +1 right
-      if (t >= 5.2 && t < 6.1) headTurn = lookRightP;
-      else if (t >= 6.1 && t < 7.1) headTurn = lerp(1, -1, lookLeftP);
-      else if (t >= 7.1) headTurn = lerp(-1, 0, lookCenterP);
+      let headTurn = 0;
+      if (t >= 9.2 && t < 11.2) headTurn = lookRightP;
+      else if (t >= 11.2 && t < 13.2) headTurn = lerp(1, -1, lookLeftP);
+      else if (t >= 13.2 && !isSprinting) headTurn = lerp(-1, 0, lookCenterP);
+      else if (isSprinting) headTurn = Math.sin(runCycle * 0.5) * 0.25;
 
-      const torsoAngle = lerp(-1.12, 0, wakeP); // Lying flat -> upright
-      const jumpY = t > 10.15 ? -Math.sin(clamp((t - 10.15) / 0.42) * Math.PI) * 34 - jumpP * 20 : 0;
-      const breath = Math.sin(t * (t > 9.0 ? 8 : 2.6)) * 1.8;
+      // Rapidly approaches viewer camera as sprintP goes 0 -> 1!
+      const approachScale = isSprinting ? lerp(1.0, 3.25, sprintP) : 1.0;
+      const sc = baseScale * approachScale;
+      const bobRun = isSprinting ? Math.abs(Math.sin(runCycle)) * 12 : 0;
+      const swayX = isSprinting ? Math.sin(runCycle * 0.5) * 14 * (1 - sprintP * 0.35) : 0;
+      const rushDropY = isSprinting ? sprintP * height * 0.22 : 0;
+
+      const panicTremble =
+        t > 19.2 && !isSprinting ? Math.sin(t * 58) * 3.5 * clamp((t - 19.2) / 0.14) : 0;
+
+      const torsoAngle = isSprinting
+        ? Math.sin(runCycle) * 0.08
+        : lerp(-1.12, 0, wakeP);
+      const jumpY =
+        t > 19.2 && !isSprinting
+          ? -Math.sin(clamp((t - 19.2) / 0.5) * Math.PI) * 38 - jumpP * 20
+          : -bobRun;
+      const breath = Math.sin(t * (t > 15.0 ? 8.5 : 2.3)) * 1.9;
 
       ctx.save();
-      ctx.translate(cx + panicTremble, cy);
+      ctx.translate(cx + panicTremble + swayX, cy + rushDropY);
       ctx.scale(sc, sc);
 
-      // Soft snowy bed underneath survivor
-      ctx.fillStyle = 'rgba(226,240,252,0.52)';
-      ctx.beginPath();
-      ctx.ellipse(0, 34, 62, 16, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Snow bed only stays behind when waking (not glued to him as he runs away!)
+      if (!isSprinting) {
+        ctx.fillStyle = 'rgba(226,240,252,0.52)';
+        ctx.beginPath();
+        ctx.ellipse(0, 34, 62, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      // Contact shadow
+      // Dynamic ground shadow underneath feet
       ctx.fillStyle = 'rgba(8,22,40,0.42)';
       ctx.beginPath();
-      ctx.ellipse(0, 34, lerp(48, 30, wakeP), 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 35, isSprinting ? 26 - Math.abs(Math.sin(runCycle)) * 5 : lerp(48, 30, wakeP), 10, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      // Kicked-up snow sprays behind sprinting boots!
+      if (isSprinting) {
+        ctx.fillStyle = 'rgba(241,245,249,0.72)';
+        for (let i = 0; i < 4; i++) {
+          const sp = ((t * 5.2 + i * 0.25) % 1);
+          const side = i % 2 === 0 ? -1 : 1;
+          ctx.beginPath();
+          ctx.arc(side * (14 + sp * 22), 26 - sp * 14, (1 - sp) * 11, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
       ctx.translate(0, jumpY);
 
-      // Legs / boots (lying bent when asleep, standing firmly when jumped up)
-      ctx.fillStyle = '#1e293b';
-      if (jumpP > 0.05) {
+      // Legs & boots: curled -> standing startled -> high-energy running stride toward screen!
+      if (isSprinting) {
+        const leftLift = Math.max(0, Math.sin(runCycle)) * 14;
+        const rightLift = Math.max(0, -Math.sin(runCycle)) * 14;
+        const leftBootScale = 1 + Math.max(0, Math.sin(runCycle)) * 0.28;
+        const rightBootScale = 1 + Math.max(0, -Math.sin(runCycle)) * 0.28;
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        addRoundRect(ctx, -18, 6 - leftLift * 0.4, 13, 28 - leftLift * 0.5, 5);
+        addRoundRect(ctx, 5, 6 - rightLift * 0.4, 13, 28 - rightLift * 0.5, 5);
+        ctx.fill();
+
+        // Foreshortened left boot coming straight toward viewer
+        ctx.save();
+        ctx.translate(-12, 30 - leftLift);
+        ctx.scale(leftBootScale, leftBootScale);
+        ctx.fillStyle = '#472d1b';
+        ctx.beginPath();
+        addRoundRect(ctx, -9, -6, 18, 12, 5);
+        ctx.fill();
+        ctx.fillStyle = '#1f130a';
+        ctx.beginPath();
+        addRoundRect(ctx, -8, 1, 16, 6, 3);
+        ctx.fill();
+        ctx.restore();
+
+        // Foreshortened right boot coming straight toward viewer
+        ctx.save();
+        ctx.translate(12, 30 - rightLift);
+        ctx.scale(rightBootScale, rightBootScale);
+        ctx.fillStyle = '#472d1b';
+        ctx.beginPath();
+        addRoundRect(ctx, -9, -6, 18, 12, 5);
+        ctx.fill();
+        ctx.fillStyle = '#1f130a';
+        ctx.beginPath();
+        addRoundRect(ctx, -8, 1, 16, 6, 3);
+        ctx.fill();
+        ctx.restore();
+      } else if (jumpP > 0.05) {
         const legSpread = lerp(4, 15, jumpP);
+        ctx.fillStyle = '#1e293b';
         ctx.beginPath();
         addRoundRect(ctx, -legSpread - 10, 6, 12, 30, 5);
         addRoundRect(ctx, legSpread - 2, 6, 12, 30, 5);
         ctx.fill();
-        // Fur-trimmed winter boots
         ctx.fillStyle = '#472d1b';
         ctx.beginPath();
         addRoundRect(ctx, -legSpread - 12, 28, 16, 10, 4);
         addRoundRect(ctx, legSpread - 4, 28, 16, 10, 4);
         ctx.fill();
       } else {
+        ctx.fillStyle = '#1e293b';
         ctx.beginPath();
         ctx.ellipse(-18 * (1 - wakeP) - 10, 26, 22, 9, -0.15, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Upper body / heavy arctic parka
+      // Upper torso
       ctx.save();
-      ctx.translate(lerp(-18, 0, wakeP), lerp(16, 6, wakeP));
+      ctx.translate(isSprinting ? 0 : lerp(-18, 0, wakeP), isSprinting ? 6 : lerp(16, 6, wakeP));
       ctx.rotate(torsoAngle);
 
-      // Parka torso
       const parkaGrad = ctx.createLinearGradient(-20, -34, 22, 14);
       parkaGrad.addColorStop(0, '#c2410c');
       parkaGrad.addColorStop(0.55, '#9a3412');
@@ -581,28 +767,52 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       addRoundRect(ctx, -21, -30 + breath * 0.5, 42, 42, 14);
       ctx.fill();
 
-      // Fur trim collar
       ctx.fillStyle = '#e7e0d2';
       ctx.beginPath();
       ctx.ellipse(0, -29 + breath * 0.4, 22, 7.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Winter scarf flowing in wind
-      const windWave = Math.sin(t * 7) * 6;
+      // Scarf whipping wildly while running toward the camera!
+      const windWave = Math.sin(t * (isSprinting ? 18 : 6.5)) * (isSprinting ? 12 : 6);
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
       ctx.moveTo(6, -26);
-      ctx.quadraticCurveTo(28, -22 + windWave, 36, -10 + windWave);
-      ctx.lineTo(28, -4 + windWave);
-      ctx.quadraticCurveTo(18, -14 + windWave, 4, -20);
+      ctx.quadraticCurveTo(30, -26 + windWave, isSprinting ? 46 : 36, -12 + windWave);
+      ctx.lineTo(isSprinting ? 38 : 28, -5 + windWave);
+      ctx.quadraticCurveTo(20, -16 + windWave, 4, -20);
       ctx.closePath();
       ctx.fill();
 
-      // Arms (resting when asleep -> waving high in panic when startled!)
+      // Arms pumping frantically during sprint toward camera!
       ctx.fillStyle = '#9a3412';
-      if (jumpP > 0.05) {
+      if (isSprinting) {
+        const lSwing = Math.sin(runCycle);
+        const rSwing = -Math.sin(runCycle);
+        // Left pumping arm + big gloved fist coming toward viewer when forward
+        ctx.save();
+        ctx.translate(-22, -16 + lSwing * 10);
+        ctx.beginPath();
+        addRoundRect(ctx, -8, -6, 14, 22, 6);
+        ctx.fill();
+        ctx.fillStyle = '#3b2416';
+        ctx.beginPath();
+        ctx.arc(-1, -8 + (lSwing > 0 ? -4 : 10), 6.5 + Math.max(0, lSwing) * 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        // Right pumping arm
+        ctx.save();
+        ctx.translate(22, -16 + rSwing * 10);
+        ctx.fillStyle = '#9a3412';
+        ctx.beginPath();
+        addRoundRect(ctx, -6, -6, 14, 22, 6);
+        ctx.fill();
+        ctx.fillStyle = '#3b2416';
+        ctx.beginPath();
+        ctx.arc(1, -8 + (rSwing > 0 ? -4 : 10), 6.5 + Math.max(0, rSwing) * 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (jumpP > 0.05) {
         const armAng = lerp(0.4, 1.45, jumpP);
-        // Left arm thrown up
         ctx.save();
         ctx.translate(-18, -22);
         ctx.rotate(-armAng);
@@ -614,7 +824,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.arc(-26, 0, 6.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        // Right arm thrown up
         ctx.save();
         ctx.translate(18, -22);
         ctx.rotate(armAng);
@@ -634,36 +843,31 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
       }
 
-      // Head & winter hood turning right/left!
+      // Head & hood
       ctx.save();
       ctx.translate(headTurn * 4, -46 + breath * 0.6);
 
-      // Hood outer
       ctx.fillStyle = '#7c2d12';
       ctx.beginPath();
       ctx.arc(0, 0, 19, 0, Math.PI * 2);
       ctx.fill();
-      // Hood fur ring
       ctx.strokeStyle = '#f1eadc';
       ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.arc(headTurn * 2.5, 1, 15.5, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Face
       ctx.fillStyle = '#ecc8ad';
       ctx.beginPath();
       ctx.arc(headTurn * 3, 2, 12.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Beard/stubble on jaw
       ctx.fillStyle = '#5c4033';
       ctx.beginPath();
       ctx.arc(headTurn * 3, 5, 11.2, 0.25, Math.PI - 0.25);
       ctx.fill();
 
-      // Eyes: closed asleep -> wide awake turning -> HUGE startled eyes!
-      const eyesOpen = clamp((t - 3.9) / 0.45);
+      const eyesOpen = clamp((t - 7.1) / 0.6);
       const ex = headTurn * 5.2;
       if (eyesOpen < 0.2) {
         ctx.strokeStyle = '#1e293b';
@@ -675,31 +879,29 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.lineTo(ex + 7, 0);
         ctx.stroke();
       } else {
-        const er = t > 10.1 ? 3.8 : 2.3;
+        const er = t > 19.15 ? 4.0 : 2.3;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(ex - 4.5, -1, er, 0, Math.PI * 2);
         ctx.arc(ex + 4.5, -1, er, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#0f172a';
-        const pr = t > 10.1 ? 1.4 : 1.3;
+        const pr = t > 19.15 ? 1.4 : 1.3;
         ctx.beginPath();
         ctx.arc(ex - 4.5 + headTurn * 1.1, -1, pr, 0, Math.PI * 2);
         ctx.arc(ex + 4.5 + headTurn * 1.1, -1, pr, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Open shocked mouth when startled
-      if (t > 10.15) {
+      if (t > 19.15) {
         ctx.fillStyle = '#450a0a';
         ctx.beginPath();
-        ctx.ellipse(headTurn * 3, 7, 4.2, 5.2, 0, 0, Math.PI * 2);
+        ctx.ellipse(headTurn * 3, 7, 4.4, 5.4, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Cold breath vapor puff when waking or breathing hard
-      if (t > 4.2 && t < 11.4) {
-        const puffPhase = (t * 0.9) % 1;
+      if (t > 7.4 && t < 23.6) {
+        const puffPhase = (t * (isSprinting ? 1.6 : 0.85)) % 1;
         ctx.fillStyle = `rgba(241,245,249,${(1 - puffPhase) * 0.55})`;
         ctx.beginPath();
         ctx.arc(
@@ -712,9 +914,8 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         ctx.fill();
       }
 
-      // Radiating shock lines ("!") on startle jump!
-      if (t > 10.15) {
-        const burst = easeOutCubic((t - 10.15) / 0.35);
+      if (t > 19.18 && t < 20.4) {
+        const burst = easeOutCubic((t - 19.18) / 0.35);
         ctx.strokeStyle = '#fbbf24';
         ctx.lineWidth = 3.5;
         ctx.lineCap = 'round';
@@ -729,12 +930,11 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         }
       }
 
-      ctx.restore(); // head
-      ctx.restore(); // torso
+      ctx.restore();
+      ctx.restore();
 
-      // Floating subtle "Z" while asleep before waking
-      if (t >= 3.0 && t < 4.1) {
-        const zP = (t - 3.0) / 1.1;
+      if (t >= 5.6 && t < 7.5) {
+        const zP = (t - 5.6) / 1.9;
         ctx.fillStyle = `rgba(186,230,253,${(1 - zP) * 0.8})`;
         ctx.font = '700 18px Cairo, sans-serif';
         ctx.fillText('Z', -12 + zP * 20, -40 - zP * 28);
@@ -745,15 +945,33 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.restore();
     };
 
+    const drawSpeedLines = (intensity: number, t: number) => {
+      if (intensity <= 0.02) return;
+      ctx.save();
+      ctx.strokeStyle = `rgba(226, 242, 255, ${intensity * 0.42})`;
+      ctx.lineWidth = 2.2;
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      for (let i = 0; i < 18; i++) {
+        const ang = (i / 18) * Math.PI * 2 + Math.sin(t * 2.5 + i) * 0.08;
+        const rStart = Math.min(width, height) * (0.28 + ((i * 37 + t * 80) % 18) * 0.014);
+        const rEnd = Math.hypot(width, height) * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * rStart, cy + Math.sin(ang) * rStart);
+        ctx.lineTo(cx + Math.cos(ang) * rEnd, cy + Math.sin(ang) * rEnd);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
     const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
-      const t = (now - startTime) / 1000;
+      const t = (now - startTimeRef.current) / 1000;
 
-      // Update falling snow positions
       for (let i = 0; i < snow.length; i++) {
-        snow[i].y += snow[i].vy * dt * (t > 7.4 ? 1.8 : 0.7);
-        snow[i].x += snow[i].vx * dt * (t > 7.4 ? 1.5 : 0.5);
+        snow[i].y += snow[i].vy * dt * (t > 14.0 ? 1.85 : 0.7);
+        snow[i].x += snow[i].vx * dt * (t > 14.0 ? 1.5 : 0.5);
         if (snow[i].y > 1.02) {
           snow[i].y = -0.02;
           snow[i].x = (snow[i].x + 1.37) % 1;
@@ -761,65 +979,65 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         if (snow[i].x < -0.02) snow[i].x = 1.02;
       }
 
-      // Trigger procedural sound cues at exact story beats
-      if (!cueLogo && t > 0.15) {
-        cueLogo = true;
+      // Music phases & speech-safe narration triggers (each gets 4.5–5.5 full seconds!)
+      if (!cueLogoSfx && t > 0.25) {
+        cueLogoSfx = true;
         audio.playIntroLogoChime();
-      }
-      if (!cueBeat1 && t > 5.3) {
-        cueBeat1 = true;
-        audio.playIntroHeartbeat();
-      }
-      if (!cueBeat2 && t > 7.4) {
-        cueBeat2 = true;
-        audio.playIntroHeartbeat();
-      }
-      if (!cueRoar && t > 8.1) {
-        cueRoar = true;
-        audio.playIntroBearRoar();
-      }
-      if (!cueStartle && t > 10.15) {
-        cueStartle = true;
-        audio.playIntroStartle();
+        triggerCueOnce(CUES.logo);
       }
 
-      if (t < 2.8) {
-        setSubIfChanged('');
+      if (t < 5.2) setMusicPhase('logo');
+      else if (t < 9.2) setMusicPhase('mystery');
+      else if (t < 13.8) setMusicPhase('tension');
+      else if (t < 23.6) setMusicPhase('chase');
+      else setMusicPhase('impact');
+
+      if (t >= 9.3) triggerCueOnce(CUES.wake);
+      if (t >= 14.2) {
+        triggerCueOnce(CUES.danger);
+        if (!cueRoar && t >= 15.1) {
+          cueRoar = true;
+          audio.playIntroBearRoar();
+        }
+      }
+      if (t >= 19.2) {
+        if (!cueStartleSfx) {
+          cueStartleSfx = true;
+          audio.playIntroStartle();
+        }
+        triggerCueOnce(CUES.flee);
+      }
+
+      if (t < 5.2) {
+        setSubIfChanged(CUES.logo.text, '#bae6fd');
         drawLogoSplash(t);
       } else {
-        // Spotlight iris center near survivor
         const cx = width * 0.5;
-        const cy = height * 0.58;
-        const maxR = Math.hypot(width, height) * 0.78;
-
-        // Radius curve:
-        // 2.8–3.3: pure black
-        // 3.3–5.0: small awakening circle opens (0 -> 130px)
-        // 5.0–7.4: gently pulses while looking around (~130–160px)
-        // 7.4–9.6: DRAMATICALLY EXPANDS to reveal arctic ice & charging bears!
+        const cy = height * 0.56;
+        const maxR = Math.hypot(width, height) * 0.85;
         const minSide = Math.min(width, height);
-        const smallR = clamp(minSide * 0.24, 110, 175);
+        const smallR = clamp(minSide * 0.25, 102, 185);
+
         let radius = 0;
         let expandP = 0;
-        if (t >= 3.2 && t < 5.0) {
-          radius = smallR * easeOutCubic((t - 3.2) / 1.5);
-        } else if (t >= 5.0 && t < 7.4) {
-          radius = smallR + Math.sin(t * 2.2) * 8;
-        } else if (t >= 7.4) {
-          expandP = easeInOutCubic((t - 7.4) / 2.1);
+        if (t >= 5.5 && t < 8.4) {
+          radius = smallR * easeOutCubic((t - 5.5) / 2.4);
+        } else if (t >= 8.4 && t < 13.8) {
+          radius = smallR + Math.sin(t * 1.9) * 9;
+        } else if (t >= 13.8) {
+          expandP = easeInOutCubic((t - 13.8) / 2.8);
           radius = lerp(smallR, maxR, expandP);
         }
 
-        // Camera tremble intensifies as charging bears close in
         let shakeX = 0;
         let shakeY = 0;
-        if (t > 8.2) {
-          const intensity = clamp((t - 8.2) / 2.2) * (t > 10.15 ? 9 : 4.5);
+        if (t > 15.2) {
+          const rush = t > 19.85 ? 10 : 4.5;
+          const intensity = clamp((t - 15.2) / 3.0) * rush;
           shakeX = Math.sin(t * 48) * intensity;
-          shakeY = Math.cos(t * 53) * intensity * 0.7;
+          shakeY = Math.cos(t * 53) * intensity * 0.72;
         }
 
-        // Clear pure darkness
         ctx.fillStyle = '#02050a';
         ctx.fillRect(0, 0, width, height);
 
@@ -832,27 +1050,30 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
           ctx.translate(shakeX, shakeY);
           drawArcticWorld(t, expandP);
 
-          // Charging polar bears gallop closer during 7.6–11.8s
-          if (t >= 7.5) {
-            const bearP = easeInOutCubic((t - 7.5) / 3.2);
+          if (t >= 14.3) {
+            const bearP = easeInOutCubic((t - 14.3) / 7.8);
             const sortedBears = [...bears].sort((a, b) => a.startY - b.startY);
             for (const b of sortedBears) {
               const bx = cx + width * lerp(b.startX, b.endX, bearP);
-              const by = height * 0.5 + height * lerp(b.startY, b.endY, bearP);
-              const bScale = b.scaleBase * lerp(0.28, 1.48, bearP) * clamp(minSide / 720, 0.72, 1.2);
-              drawRunningBear(bx, by, bScale, t * 11 + b.phase);
+              const by = height * 0.49 + height * lerp(b.startY, b.endY, bearP);
+              const bScale = b.scaleBase * lerp(0.24, 1.85, bearP) * clamp(minSide / 720, 0.72, 1.25);
+              drawRunningBear(bx, by, bScale, t * 11.5 + b.phase);
             }
           }
 
-          // Survivor in the center foreground
-          const survScale = clamp(minSide / 620, 0.85, 1.38);
+          // Survivor center -> jumps startled -> sprints straight toward viewer screen!
+          const survScale = clamp(minSide / 620, 0.78, 1.32);
           drawSurvivor(cx, cy + 12, t, survScale);
 
-          // Swirling snow overlay inside spotlight
+          // Speed lines during sprint toward camera!
+          if (t > 19.85) {
+            drawSpeedLines(clamp((t - 19.85) / 1.4), t);
+          }
+
           ctx.fillStyle = '#f8fafc';
           for (let i = 0; i < snow.length; i++) {
             const f = snow[i];
-            ctx.globalAlpha = f.a * (t > 7.4 ? 0.78 : 0.45);
+            ctx.globalAlpha = f.a * (t > 13.8 ? 0.8 : 0.45);
             ctx.beginPath();
             ctx.arc(f.x * width, f.y * height, f.r, 0, Math.PI * 2);
             ctx.fill();
@@ -861,7 +1082,6 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
 
           ctx.restore();
 
-          // Soft dark feathered vignette around the iris edge
           const rim = ctx.createRadialGradient(
             cx,
             cy,
@@ -879,32 +1099,37 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
           ctx.fill();
         }
 
-        // Dramatic flash & dark fade-out at the very end into the game!
-        if (t > 10.15 && t < 10.55) {
-          const flash = (1 - (t - 10.15) / 0.4) * 0.42;
+        if (t > 19.2 && t < 19.65) {
+          const flash = (1 - (t - 19.2) / 0.45) * 0.42;
           ctx.fillStyle = `rgba(255,244,214,${flash})`;
           ctx.fillRect(0, 0, width, height);
         }
 
-        if (t > 11.1) {
-          const outA = clamp((t - 11.1) / 0.7);
+        if (t > 23.6) {
+          const outA = clamp((t - 23.6) / 1.2);
           ctx.fillStyle = `rgba(13,25,41,${outA})`;
           ctx.fillRect(0, 0, width, height);
         }
 
-        // Arabic cinematic subtitles aligned to story beats
-        if (t < 4.9) {
+        if (t < 9.1) {
           setSubIfChanged('');
-        } else if (t >= 5.0 && t < 7.3) {
-          setSubIfChanged('أين أنا...؟ الجو شديد البرودة!', '#e0f2fe');
-        } else if (t >= 7.5 && t < 10.1) {
-          setSubIfChanged('خطر! دببة قطبية تندفع نحوك من بعيد!', '#fde68a');
-        } else if (t >= 10.1 && t < 11.4) {
-          setSubIfChanged('استيقظ وواجه صراع الحياة!', '#fca5a5');
+        } else if (t >= 9.2 && t < 13.8) {
+          setSubIfChanged(CUES.wake.text, '#e0f2fe');
+        } else if (t >= 14.0 && t < 19.1) {
+          setSubIfChanged(CUES.danger.text, '#fde68a');
+        } else if (t >= 19.2 && t < 24.1) {
+          setSubIfChanged(CUES.flee.text, '#fca5a5');
         } else {
           setSubIfChanged('');
         }
       }
+
+      // Subtle cinematic progress bar along very bottom
+      const progW = clamp(t / TOTAL_DURATION) * width;
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(0, height - 3, width, 3);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(0, height - 3, progW, 3);
 
       if (t >= TOTAL_DURATION) {
         finishIntro();
@@ -917,22 +1142,31 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
 
     return () => {
       cancelAnimationFrame(rafId);
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
+      audio.stopIntroScore();
+      stopSpeech();
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', handleOrientation);
+      window.visualViewport?.removeEventListener('resize', resize);
     };
   }, []);
 
   const handleToggleMute = () => {
-    audio.unlock();
+    unlockNarrationAndMusic(false);
     const next = audio.toggleMute();
     mutedRef.current = next;
     setMuted(next);
+    if (next) stopSpeech();
   };
 
   return (
     <div
       dir="rtl"
+      className="full-viewport"
       onClick={() => {
-        audio.unlock();
+        if (audioHint) {
+          unlockNarrationAndMusic(true);
+        }
       }}
       style={{
         position: 'fixed',
@@ -940,10 +1174,11 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         right: 0,
         bottom: 0,
         left: 0,
+        width: '100%',
         zIndex: 60,
         backgroundColor: '#02050a',
         opacity: fadeOut ? 0 : 1,
-        transition: 'opacity 320ms ease',
+        transition: 'opacity 340ms ease',
         overflow: 'hidden',
       }}
     >
@@ -956,25 +1191,53 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         }}
       />
 
-      {/* Subtitle */}
+      {audioHint && !muted && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            unlockNarrationAndMusic(true);
+          }}
+          style={{
+            position: 'fixed',
+            bottom: '108px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '10px 20px',
+            borderRadius: '14px',
+            backgroundColor: 'rgba(245, 158, 11, 0.95)',
+            border: '2px solid rgba(254, 243, 199, 0.9)',
+            color: '#0f172a',
+            fontFamily: 'Cairo, Tajawal, sans-serif',
+            fontWeight: 800,
+            fontSize: '14px',
+            whiteSpace: 'nowrap',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
+            zIndex: 62,
+          }}
+        >
+          🔊 اضغط لتشغيل الصوت والموسيقى
+        </button>
+      )}
+
       {subtitle && (
         <div
           style={{
             position: 'fixed',
-            bottom: '54px',
+            bottom: 'max(28px, env(safe-area-inset-bottom, 28px))',
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '10px 22px',
+            padding: '10px 20px',
             borderRadius: '14px',
-            backgroundColor: 'rgba(6, 14, 26, 0.82)',
-            border: '1px solid rgba(255, 255, 255, 0.18)',
+            backgroundColor: 'rgba(6, 14, 26, 0.88)',
+            border: '1px solid rgba(255, 255, 255, 0.22)',
             color: subtitleColor,
             fontFamily: 'Cairo, Tajawal, sans-serif',
             fontWeight: 800,
-            fontSize: 'clamp(15px, 2.5vw, 22px)',
-            whiteSpace: 'nowrap',
+            fontSize: 'clamp(14px, 2.5vw, 21px)',
             maxWidth: '92vw',
             textAlign: 'center',
+            lineHeight: 1.45,
             pointerEvents: 'none',
             boxShadow: '0 8px 28px rgba(0,0,0,0.55)',
           }}
@@ -983,13 +1246,12 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
         </div>
       )}
 
-      {/* Top Controls: Mute + Skip */}
       <div
         style={{
           position: 'fixed',
-          top: '18px',
-          left: '18px',
-          right: '18px',
+          top: 'max(14px, env(safe-area-inset-top, 14px))',
+          left: 'max(14px, env(safe-area-inset-left, 14px))',
+          right: 'max(14px, env(safe-area-inset-right, 14px))',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -1009,7 +1271,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
             minHeight: '42px',
             borderRadius: '12px',
             border: '1px solid rgba(255,255,255,0.22)',
-            backgroundColor: 'rgba(10, 22, 36, 0.72)',
+            backgroundColor: 'rgba(10, 22, 36, 0.78)',
             color: '#f8fafc',
             display: 'flex',
             alignItems: 'center',
@@ -1029,14 +1291,14 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
           style={{
             pointerEvents: 'auto',
             minHeight: '40px',
-            padding: '0 18px',
+            padding: '0 16px',
             borderRadius: '12px',
-            border: '1px solid rgba(251, 191, 36, 0.55)',
-            backgroundColor: 'rgba(10, 22, 36, 0.78)',
+            border: '1px solid rgba(251, 191, 36, 0.6)',
+            backgroundColor: 'rgba(10, 22, 36, 0.82)',
             color: '#fde68a',
             fontFamily: 'Cairo, Tajawal, sans-serif',
             fontWeight: 700,
-            fontSize: '14px',
+            fontSize: '13px',
           }}
         >
           تخطي المقدمة

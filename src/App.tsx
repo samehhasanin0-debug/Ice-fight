@@ -227,9 +227,12 @@ export default function App() {
   );
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0d1929]" dir="rtl">
+    <div
+      className="fixed inset-0 w-full full-viewport overflow-hidden bg-[#0d1929]"
+      dir="rtl"
+    >
       {/* Isolated WebGL Viewport Container */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      <div ref={mountRef} className="fixed inset-0 w-full h-full" />
 
       {/* Atmospheric weather & damage vignettes */}
       {hud && hud.phase === 'playing' && (
