@@ -3,8 +3,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { audio } from './audio';
 import { createMaterialLibrary, type MaterialLibrary } from './materials';
 import {
+  buildArcticBoat,
   buildDestructibleWallRing,
   buildHumanCharacter,
+  buildIslandBeacon,
   buildMachineGunTurret,
   buildPolarBear,
   buildRockNode,
@@ -12,18 +14,28 @@ import {
   buildSnowyPine,
   buildSupplyCrate,
   buildWolf,
+  buildWoodenDock,
   createToolMesh,
   type AnimalRig,
+  type BoatRig,
   type DestructibleWallRig,
   type HumanRig,
   type ShelterRig,
   type TurretRig,
 } from './models';
 import {
+  findNearestLandSpot,
   groundHeightAt,
   HOME_PLOT,
   ICE_LAKE_SPOT,
+  isOnWalkableLand,
+  isSailableWater,
+  MAINLAND_DOCK,
+  MAINLAND_SHORE_RADIUS,
+  OCEAN_LEVEL,
+  OUTER_ISLANDS,
   RIVAL_PLOTS,
+  WORLD_MAP_LIMIT,
   WORLD_PLAY_RADIUS,
   WORLD_VISUAL_RADIUS,
 } from './terrain';
@@ -118,6 +130,8 @@ interface RivalBase {
   guardSwing: number;
   guardAnimPhase: number;
   bannerColor: number;
+  isIsland: boolean;
+  islandId?: string;
 }
 
 interface DefenderSoldier {
@@ -235,6 +249,7 @@ export interface EngineCallbacks {
     dirZ: number;
     colorHex: number;
   }) => void;
+  onBoatPurchased?: () => void;
 }
 
 export class ArcticSurvivalEngine {
@@ -260,6 +275,8 @@ export class ArcticSurvivalEngine {
   private playerRig!: HumanRig;
   private homeShelter!: ShelterRig;
   private wallRig!: DestructibleWallRig;
+  private oceanMesh!: THREE.Mesh;
+  private boatRig: BoatRig | null = null;
   private snowPoints!: THREE.Points;
   private snowPositions!: Float32Array;
   private skyDome!: THREE.Mesh;
@@ -315,6 +332,15 @@ export class ArcticSurvivalEngine {
   private remotePeers = new Map<string, RemotePeerEntry>();
   private raidTimer = 26;
   private smokeTimer = 0;
+
+  // Arctic Boat & Islands progression
+  private boatOwned = false;
+  private inBoat = false;
+  private boatX = MAINLAND_DOCK.boatSpawnX;
+  private boatZ = MAINLAND_DOCK.boatSpawnZ;
+  private boatRotY = MAINLAND_DOCK.angle + Math.PI / 2;
+  private boatSpeed = 0;
+  private wakeTimer = 0;
 
   private kills = 0;
   private capturedThisLevel = 0;
@@ -386,6 +412,7 @@ export class ArcticSurvivalEngine {
       ownedTools: ToolId[];
       ownedOutfits: string[];
       activeOutfit: string;
+      boatOwned?: boolean;
     },
     callbacks: EngineCallbacks
   ) {
@@ -398,12 +425,15 @@ export class ArcticSurvivalEngine {
     this.ownedTools = [...initial.ownedTools];
     this.ownedOutfits = [...initial.ownedOutfits];
     this.activeOutfit = initial.activeOutfit || 'default';
+    this.boatOwned = Boolean(initial.boatOwned);
     this.cb = callbacks;
 
     this.initRenderer();
     this.initScene();
     this.buildSkyDome();
     this.buildTerrain();
+    this.buildOcean();
+    this.buildDocksAndBeacons();
     this.buildFrozenLake();
     this.buildAmbientPerimeter();
     this.buildSnowSystem();
@@ -411,6 +441,7 @@ export class ArcticSurvivalEngine {
     this.buildBulletPool();
     this.initFirstPersonRig();
     this.initHeroAndHome();
+    this.ensureBoatSpawned();
     this.buildTitleDiorama();
     this.attachListeners();
 
@@ -488,7 +519,7 @@ export class ArcticSurvivalEngine {
   private initScene(): void {
     this.scene = new THREE.Scene();
     this.scene.background = this.currentSky.clone();
-    this.fog = new THREE.FogExp2(this.currentSky.getHex(), 0.0082);
+    this.fog = new THREE.FogExp2(this.currentSky.getHex(), 0.0038);
     this.scene.fog = this.fog;
 
     // Guard PMREMGenerator so older Mali-G51 / Android 10 WebViews never fail during boot
@@ -504,7 +535,7 @@ export class ArcticSurvivalEngine {
 
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1280);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 720);
-    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.08, 260);
+    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.08, 520);
     this.camera.position.set(8, 7.5, 16);
     this.scene.add(this.camera);
 
@@ -610,7 +641,7 @@ export class ArcticSurvivalEngine {
         }
       `,
     });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(195, 28, 18), skyMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(420, 28, 18), skyMat);
     this.skyDome.frustumCulled = false;
     this.scene.add(this.skyDome);
   }
@@ -693,7 +724,7 @@ export class ArcticSurvivalEngine {
   }
 
   private buildTerrain(): void {
-    const segs = 72;
+    const segs = 104;
     const size = WORLD_VISUAL_RADIUS * 2;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
@@ -709,55 +740,117 @@ export class ArcticSurvivalEngine {
     this.worldGroup.add(ground);
   }
 
+  private buildOcean(): void {
+    const oceanGeo = new THREE.PlaneGeometry(680, 680, 18, 18);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanMat = new THREE.MeshStandardMaterial({
+      color: 0x0f4c75,
+      emissive: 0x07263d,
+      emissiveIntensity: 0.35,
+      roughness: 0.24,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.9,
+    });
+    this.oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    this.oceanMesh.position.y = OCEAN_LEVEL;
+    this.oceanMesh.receiveShadow = true;
+    this.worldGroup.add(this.oceanMesh);
+  }
+
+  private buildDocksAndBeacons(): void {
+    // Mainland harbor wooden pier facing the eastern channel
+    const mainDock = buildWoodenDock(this.mats, 15.5);
+    mainDock.position.set(MAINLAND_DOCK.shoreX, OCEAN_LEVEL + 0.15, MAINLAND_DOCK.shoreZ);
+    mainDock.rotation.y = -MAINLAND_DOCK.angle;
+    this.worldGroup.add(mainDock);
+
+    // Subtle harbor marker beacon next to mainland dock so players spot the pier easily
+    const harborBeacon = buildIslandBeacon(this.mats, 0xfbbf24);
+    harborBeacon.position.set(
+      MAINLAND_DOCK.shoreX - 1.5,
+      groundHeightAt(MAINLAND_DOCK.shoreX - 1.5, MAINLAND_DOCK.shoreZ - 4.4),
+      MAINLAND_DOCK.shoreZ - 4.4
+    );
+    harborBeacon.scale.setScalar(0.82);
+    this.worldGroup.add(harborBeacon);
+
+    // Docks & glowing colored beacons on every outer arctic island
+    OUTER_ISLANDS.forEach((isl) => {
+      const dockShoreX = isl.x + Math.cos(isl.dockAngle) * (isl.radius - 5);
+      const dockShoreZ = isl.z + Math.sin(isl.dockAngle) * (isl.radius - 5);
+      const dock = buildWoodenDock(this.mats, 12.5);
+      dock.position.set(dockShoreX, OCEAN_LEVEL + 0.15, dockShoreZ);
+      dock.rotation.y = -isl.dockAngle;
+      this.worldGroup.add(dock);
+
+      const bx = isl.x + Math.cos(isl.dockAngle + 0.35) * (isl.radius - 7);
+      const bz = isl.z + Math.sin(isl.dockAngle + 0.35) * (isl.radius - 7);
+      const beacon = buildIslandBeacon(this.mats, isl.bannerColor);
+      beacon.position.set(bx, groundHeightAt(bx, bz), bz);
+      this.worldGroup.add(beacon);
+    });
+  }
+
+  private ensureBoatSpawned(): void {
+    if (!this.boatOwned) {
+      if (this.boatRig) {
+        this.scene.remove(this.boatRig.root);
+        this.boatRig = null;
+      }
+      return;
+    }
+    if (!this.boatRig) {
+      this.boatRig = buildArcticBoat(this.mats);
+      this.scene.add(this.boatRig.root);
+    }
+    this.boatRig.root.position.set(this.boatX, OCEAN_LEVEL + 0.08, this.boatZ);
+    this.boatRig.root.rotation.y = this.boatRotY;
+    this.boatRig.root.visible = true;
+  }
+
   private buildAmbientPerimeter(): void {
-    const rockGeo = new THREE.DodecahedronGeometry(4.2, 0);
-    const rockCount = 34;
-    const rocks = new THREE.InstancedMesh(rockGeo, this.mats.rock, rockCount);
-    for (let i = 0; i < rockCount; i++) {
-      const ang = (i / rockCount) * Math.PI * 2 + Math.sin(i * 3.1) * 0.06;
-      const dist = WORLD_PLAY_RADIUS + 4 + (i % 3) * 4.5;
+    // Distant scenic icebergs floating in the outer ocean horizon (never blocking islands or docks)
+    const bergGeo = new THREE.ConeGeometry(8.5, 16, 6);
+    const bergCount = 26;
+    const bergs = new THREE.InstancedMesh(bergGeo, this.mats.iceCrystal, bergCount);
+    for (let i = 0; i < bergCount; i++) {
+      const ang = (i / bergCount) * Math.PI * 2 + 0.12;
+      const dist = 205 + (i % 4) * 16;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      const y = groundHeightAt(x, z) + 0.8;
-      _dummy.position.set(x, y, z);
-      _dummy.rotation.set(i * 0.5, ang, i * 0.3);
-      const s = 0.85 + (i % 4) * 0.35;
-      _dummy.scale.set(s * 1.2, s * (0.9 + (i % 2) * 0.5), s);
+      _dummy.position.set(x, OCEAN_LEVEL + 2.8 + (i % 3) * 1.4, z);
+      _dummy.rotation.set((i % 2) * 0.08, i * 1.1, ((i + 1) % 2) * 0.06);
+      const s = 0.8 + (i % 5) * 0.28;
+      _dummy.scale.set(s * 1.35, s * 0.9, s * 1.15);
       _dummy.updateMatrix();
-      rocks.setMatrixAt(i, _dummy.matrix);
+      bergs.setMatrixAt(i, _dummy.matrix);
     }
+    bergs.instanceMatrix.needsUpdate = true;
+    bergs.computeBoundingSphere();
+    this.worldGroup.add(bergs);
+
+    // Coastal rocks framing parts of mainland beach (wide clear opening around harbor dock)
+    const rockGeo = new THREE.DodecahedronGeometry(2.6, 0);
+    const coastalPts: Array<{ x: number; z: number; s: number }> = [];
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2;
+      const diff = Math.abs(Math.atan2(Math.sin(ang - MAINLAND_DOCK.angle), Math.cos(ang - MAINLAND_DOCK.angle)));
+      if (diff < 0.34) continue; // Keep harbor entrance wide open
+      const dist = MAINLAND_SHORE_RADIUS - 3.5 + (i % 3) * 1.8;
+      coastalPts.push({ x: Math.cos(ang) * dist, z: Math.sin(ang) * dist, s: 0.72 + (i % 3) * 0.28 });
+    }
+    const rocks = new THREE.InstancedMesh(rockGeo, this.mats.rock, coastalPts.length);
+    coastalPts.forEach((pt, idx) => {
+      _dummy.position.set(pt.x, Math.max(OCEAN_LEVEL - 0.1, groundHeightAt(pt.x, pt.z)) + 0.2, pt.z);
+      _dummy.rotation.set(idx * 0.4, idx * 0.9, idx * 0.2);
+      _dummy.scale.set(pt.s * 1.25, pt.s * 0.72, pt.s);
+      _dummy.updateMatrix();
+      rocks.setMatrixAt(idx, _dummy.matrix);
+    });
     rocks.instanceMatrix.needsUpdate = true;
     rocks.computeBoundingSphere();
     this.worldGroup.add(rocks);
-
-    const treeCount = 46;
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.0, 6);
-    const crownGeo = new THREE.ConeGeometry(2.1, 4.8, 7);
-    const trunks = new THREE.InstancedMesh(trunkGeo, this.mats.bark, treeCount);
-    const crowns = new THREE.InstancedMesh(crownGeo, this.mats.pineFoliageDark, treeCount);
-    for (let i = 0; i < treeCount; i++) {
-      const ang = (i / treeCount) * Math.PI * 2;
-      const dist = WORLD_PLAY_RADIUS + 2 + ((i * 7) % 14);
-      const x = Math.cos(ang) * dist;
-      const z = Math.sin(ang) * dist;
-      const y = groundHeightAt(x, z);
-      const s = 0.85 + ((i * 13) % 10) * 0.05;
-      _dummy.position.set(x, y + 1.4 * s, z);
-      _dummy.rotation.set(0, i * 1.1, 0);
-      _dummy.scale.setScalar(s);
-      _dummy.updateMatrix();
-      trunks.setMatrixAt(i, _dummy.matrix);
-
-      _dummy.position.set(x, y + 4.0 * s, z);
-      _dummy.scale.setScalar(s);
-      _dummy.updateMatrix();
-      crowns.setMatrixAt(i, _dummy.matrix);
-    }
-    trunks.instanceMatrix.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    crowns.instanceMatrix.needsUpdate = true;
-    crowns.computeBoundingSphere();
-    this.worldGroup.add(trunks, crowns);
   }
 
   private buildSnowSystem(): void {
@@ -1113,6 +1206,7 @@ export class ArcticSurvivalEngine {
         guardSwing: 0,
         guardAnimPhase: Math.random() * 6,
         bannerColor: info.banner,
+        isIsland: false,
       });
 
       // Spawn rival faction enemy soldiers armed with rifles to battle player & player's soldiers!
@@ -1146,9 +1240,170 @@ export class ArcticSurvivalEngine {
       }
     }
 
-    const isClearOfPlots = (x: number, z: number, minPad = 9.0): boolean => {
-      if (Math.hypot(x - HOME_PLOT.x, z - HOME_PLOT.z) < minPad + 1.5) return false;
-      if (Math.hypot(x - ICE_LAKE_SPOT.x, z - ICE_LAKE_SPOT.z) < ICE_LAKE_SPOT.radius + 3.2) return false;
+    // Spawn 1 elite rival stronghold on each of the 3 outer arctic islands!
+    OUTER_ISLANDS.forEach((isl, idx) => {
+      const islandStage = Math.min(5, Math.max(3, 2 + Math.ceil(level * 0.6)));
+      const shelterRig = buildShelterStructure(this.mats, isl.bannerColor, false);
+      shelterRig.root.position.set(isl.x, groundHeightAt(isl.x, isl.z), isl.z);
+      shelterRig.root.rotation.y = isl.dockAngle + Math.PI * 0.5;
+      shelterRig.applyStage(islandStage);
+      this.dynamicGroup.add(shelterRig.root);
+
+      const guardX = isl.x + Math.cos(isl.dockAngle) * 4.5;
+      const guardZ = isl.z + Math.sin(isl.dockAngle) * 4.5;
+      const guardRig = buildHumanCharacter(this.mats, isl.rivalGender, isl.bannerColor, true);
+      guardRig.setTool('lmg');
+      guardRig.root.position.set(guardX, groundHeightAt(guardX, guardZ), guardZ);
+      this.dynamicGroup.add(guardRig.root);
+
+      const maxBaseHp = 220 + level * 60 + idx * 35;
+      const guardMaxHp = 115 + level * 32;
+      const rivalId = `island_${isl.id}_${level}`;
+
+      this.rivals.push({
+        id: rivalId,
+        name: isl.rivalNameAr,
+        gender: isl.rivalGender,
+        x: isl.x,
+        z: isl.z,
+        stage: islandStage,
+        hp: maxBaseHp,
+        maxHp: maxBaseHp,
+        captured: false,
+        shelterRig,
+        guardRig,
+        guardX,
+        guardZ,
+        guardRotY: isl.dockAngle,
+        guardHp: guardMaxHp,
+        guardMaxHp,
+        guardAlive: true,
+        guardState: 'patrol',
+        guardTimer: 1.5,
+        guardCooldown: 0,
+        guardHitFlash: 0,
+        guardSwing: 0,
+        guardAnimPhase: Math.random() * 6,
+        bannerColor: isl.bannerColor,
+        isIsland: true,
+        islandId: isl.id,
+      });
+
+      // 2 island defenders guarding the stronghold
+      for (let s = 0; s < 2; s++) {
+        const sang = isl.dockAngle + (s === 0 ? 0.8 : -0.8);
+        const sx = isl.x + Math.cos(sang) * 7.2;
+        const sz = isl.z + Math.sin(sang) * 7.2;
+        const sRig = buildHumanCharacter(this.mats, s % 2 === 0 ? 'male' : 'female', isl.bannerColor, true);
+        sRig.setTool('rifle');
+        sRig.root.position.set(sx, groundHeightAt(sx, sz), sz);
+        this.dynamicGroup.add(sRig.root);
+        const sHp = 78 + level * 20;
+        this.enemySoldiers.push({
+          id: this.nextId++,
+          rivalId,
+          rig: sRig,
+          x: sx,
+          z: sz,
+          homeX: isl.x,
+          homeZ: isl.z,
+          rotY: isl.dockAngle,
+          hp: sHp,
+          maxHp: sHp,
+          hitFlash: 0,
+          fireCooldown: 0.7 + Math.random() * 0.6,
+          animPhase: Math.random() * 5,
+          raiding: false,
+          dead: false,
+          damage: 8 + level * 2.5,
+        });
+      }
+
+      // Rich loot crate waiting on every outer island
+      const cx = isl.x - Math.cos(isl.dockAngle) * 10.5;
+      const cz = isl.z - Math.sin(isl.dockAngle) * 10.5;
+      const cMesh = buildSupplyCrate(this.mats);
+      cMesh.position.set(cx, groundHeightAt(cx, cz), cz);
+      cMesh.rotation.y = Math.random() * Math.PI * 2;
+      this.dynamicGroup.add(cMesh);
+      this.nodes.push({
+        id: this.nextId++,
+        kind: 'crate',
+        x: cx,
+        z: cz,
+        hp: 18,
+        maxHp: 18,
+        mesh: cMesh,
+        depleted: false,
+        respawnTimer: 0,
+        shakeTimer: 0,
+        radius: 0.95,
+      });
+
+      // Polar bear guardian patrolling outer island perimeter
+      const bearX = isl.x + Math.cos(isl.dockAngle + 1.8) * 14;
+      const bearZ = isl.z + Math.sin(isl.dockAngle + 1.8) * 14;
+      const bearRig = buildPolarBear(this.mats);
+      bearRig.root.position.set(bearX, groundHeightAt(bearX, bearZ), bearZ);
+      this.dynamicGroup.add(bearRig.root);
+      const bHp = 135 + level * 28;
+      this.enemies.push({
+        id: this.nextId++,
+        kind: 'bear',
+        x: bearX,
+        z: bearZ,
+        vx: 0,
+        vz: 0,
+        rotY: Math.random() * Math.PI * 2,
+        hp: bHp,
+        maxHp: bHp,
+        damage: 21 + level * 3.5,
+        speed: 3.8 + Math.min(1.2, level * 0.15),
+        homeX: bearX,
+        homeZ: bearZ,
+        rig: bearRig,
+        state: 'patrol',
+        stateTimer: 2 + Math.random() * 2,
+        attackCooldown: 0,
+        hitFlash: 0,
+        animPhase: Math.random() * 6,
+        dead: false,
+        respawnTimer: 0,
+        radius: 1.35,
+      });
+
+      // Sparse scenic pine trees on each outer island
+      for (let t = 0; t < 5; t++) {
+        const tang = isl.dockAngle + Math.PI * 0.45 + (t / 5) * Math.PI * 1.1;
+        const tdist = 12 + (t % 2) * 5.2;
+        const tx = isl.x + Math.cos(tang) * tdist;
+        const tz = isl.z + Math.sin(tang) * tdist;
+        if (!isOnWalkableLand(tx, tz)) continue;
+        const tMesh = buildSnowyPine(this.mats, 0.9 + (t % 3) * 0.18);
+        tMesh.position.set(tx, groundHeightAt(tx, tz), tz);
+        tMesh.rotation.y = Math.random() * Math.PI * 2;
+        this.dynamicGroup.add(tMesh);
+        this.nodes.push({
+          id: this.nextId++,
+          kind: 'tree',
+          x: tx,
+          z: tz,
+          hp: 40,
+          maxHp: 40,
+          mesh: tMesh,
+          depleted: false,
+          respawnTimer: 0,
+          shakeTimer: 0,
+          radius: 1.15,
+        });
+      }
+    });
+
+    const isClearOfPlots = (x: number, z: number, minPad = 10.5): boolean => {
+      if (!isOnWalkableLand(x, z)) return false;
+      if (Math.hypot(x - HOME_PLOT.x, z - HOME_PLOT.z) < minPad + 2.5) return false;
+      if (Math.hypot(x - ICE_LAKE_SPOT.x, z - ICE_LAKE_SPOT.z) < ICE_LAKE_SPOT.radius + 3.5) return false;
+      if (Math.hypot(x - MAINLAND_DOCK.shoreX, z - MAINLAND_DOCK.shoreZ) < 10.5) return false;
       for (const p of RIVAL_PLOTS) {
         if (Math.hypot(x - p.x, z - p.z) < minPad) return false;
       }
@@ -1156,13 +1411,13 @@ export class ArcticSurvivalEngine {
     };
 
     let placedTrees = 0;
-    for (let attempt = 0; attempt < 180 && placedTrees < 26; attempt++) {
+    for (let attempt = 0; attempt < 260 && placedTrees < 38; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 11 + Math.random() * (WORLD_PLAY_RADIUS - 15);
+      const dist = 13 + Math.random() * (WORLD_PLAY_RADIUS - 19);
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      if (!isClearOfPlots(x, z, 8.8)) continue;
-      if (this.nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 4.5)) continue;
+      if (!isClearOfPlots(x, z, 10.0)) continue;
+      if (this.nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 6.5)) continue;
       const scale = 0.85 + Math.random() * 0.45;
       const mesh = buildSnowyPine(this.mats, scale);
       mesh.position.set(x, groundHeightAt(x, z), z);
@@ -1185,13 +1440,13 @@ export class ArcticSurvivalEngine {
     }
 
     let placedRocks = 0;
-    for (let attempt = 0; attempt < 140 && placedRocks < 18; attempt++) {
+    for (let attempt = 0; attempt < 220 && placedRocks < 24; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 10.5 + Math.random() * (WORLD_PLAY_RADIUS - 15);
+      const dist = 13 + Math.random() * (WORLD_PLAY_RADIUS - 19);
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
-      if (!isClearOfPlots(x, z, 8.8)) continue;
-      if (this.nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 4.2)) continue;
+      if (!isClearOfPlots(x, z, 10.0)) continue;
+      if (this.nodes.some((n) => Math.hypot(n.x - x, n.z - z) < 6.2)) continue;
       const scale = 0.82 + Math.random() * 0.42;
       const mesh = buildRockNode(this.mats, scale);
       mesh.position.set(x, groundHeightAt(x, z), z);
@@ -1213,15 +1468,15 @@ export class ArcticSurvivalEngine {
       placedRocks++;
     }
 
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       let x = 0;
       let z = 0;
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const ang = (i / 6) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-        const dist = 13 + Math.random() * 23;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        const ang = (i / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+        const dist = 18 + Math.random() * 44;
         x = Math.cos(ang) * dist;
         z = Math.sin(ang) * dist;
-        if (isClearOfPlots(x, z, 8.8)) break;
+        if (isClearOfPlots(x, z, 10.0)) break;
       }
       const mesh = buildSupplyCrate(this.mats);
       mesh.position.set(x, groundHeightAt(x, z), z);
@@ -1244,7 +1499,7 @@ export class ArcticSurvivalEngine {
 
     for (let i = 0; i < goal.wolvesCount; i++) {
       const ang = (i / goal.wolvesCount) * Math.PI * 2 + 0.4;
-      const dist = 19 + Math.random() * 19;
+      const dist = 24 + Math.random() * 34;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
       const rig = buildWolf(this.mats);
@@ -1279,7 +1534,7 @@ export class ArcticSurvivalEngine {
 
     for (let i = 0; i < goal.bearsCount; i++) {
       const ang = (i / Math.max(1, goal.bearsCount)) * Math.PI * 2 + 1.1;
-      const dist = 26 + Math.random() * 16;
+      const dist = 32 + Math.random() * 28;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
       const rig = buildPolarBear(this.mats);
@@ -1429,6 +1684,11 @@ export class ArcticSurvivalEngine {
     this.playerX = 0;
     this.playerZ = 6.2;
     this.playerRotY = Math.PI;
+    this.inBoat = false;
+    this.boatSpeed = 0;
+    this.boatX = MAINLAND_DOCK.boatSpawnX;
+    this.boatZ = MAINLAND_DOCK.boatSpawnZ;
+    this.boatRotY = MAINLAND_DOCK.angle + Math.PI / 2;
     this.cameraYawOffset = 0;
     this.isBlizzard = false;
     this.blizzardIntensity = 0;
@@ -1439,15 +1699,24 @@ export class ArcticSurvivalEngine {
     this.initHeroAndHome();
     this.homeShelter.applyStage(this.shelterStage);
     this.rebuildDefenseVisuals();
+    this.ensureBoatSpawned();
     this.populateLevelWorld(levelNum);
 
     this.phase = 'playing';
-    this.showToast(`المستوى ${levelNum}: ابنِ مأواك ودافع عنه بالأسلحة والحراس`);
+    this.showToast(`المستوى ${levelNum}: ابنِ مأواك وسيطر على بيوت جزيرتك لفتح المركب!`);
     this.emitHud();
   }
 
   public nextLevel(): void {
     this.startLevel(this.level + 1, false);
+  }
+
+  public continueExploring(): void {
+    if (this.phase === 'levelComplete') {
+      this.phase = 'playing';
+      this.showToast('المركب القطبي متاح في المتجر — أبحِر نحو الجزر البعيدة!');
+      this.emitHud();
+    }
   }
 
   public togglePause(): void {
@@ -1682,6 +1951,119 @@ export class ArcticSurvivalEngine {
     return true;
   }
 
+  private getMainlandCaptureCounts(): { captured: number; total: number } {
+    const mainland = this.rivals.filter((r) => !r.isIsland);
+    return {
+      captured: mainland.filter((r) => r.captured).length,
+      total: mainland.length,
+    };
+  }
+
+  private getIslandCaptureCounts(): { captured: number; total: number } {
+    const islands = this.rivals.filter((r) => r.isIsland);
+    return {
+      captured: islands.filter((r) => r.captured).length,
+      total: islands.length,
+    };
+  }
+
+  private isBoatUnlocked(): boolean {
+    if (this.boatOwned) return true;
+    const m = this.getMainlandCaptureCounts();
+    return m.total > 0 && m.captured >= m.total;
+  }
+
+  private isNearDockOrWaterWalkway(x: number, z: number): boolean {
+    // Allow walking smoothly along the mainland harbor wooden pier
+    const dx = x - MAINLAND_DOCK.shoreX;
+    const dz = z - MAINLAND_DOCK.shoreZ;
+    const cos = Math.cos(-MAINLAND_DOCK.angle);
+    const sin = Math.sin(-MAINLAND_DOCK.angle);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (lx >= -2.5 && lx <= 15.8 && Math.abs(lz) <= 2.4) return true;
+
+    // Allow walking along every outer island pier
+    for (const isl of OUTER_ISLANDS) {
+      const dsx = isl.x + Math.cos(isl.dockAngle) * (isl.radius - 5);
+      const dsz = isl.z + Math.sin(isl.dockAngle) * (isl.radius - 5);
+      const idx = x - dsx;
+      const idz = z - dsz;
+      const ic = Math.cos(-isl.dockAngle);
+      const is = Math.sin(-isl.dockAngle);
+      const ilx = idx * ic - idz * is;
+      const ilz = idx * is + idz * ic;
+      if (ilx >= -2.5 && ilx <= 12.8 && Math.abs(ilz) <= 2.4) return true;
+    }
+    return false;
+  }
+
+  public buyBoat(): boolean {
+    audio.unlock();
+    if (this.boatOwned) {
+      this.showToast('المركب القطبي متاح بالفعل عند المرسى الشرقي');
+      return true;
+    }
+    if (!this.isBoatUnlocked()) {
+      const m = this.getMainlandCaptureCounts();
+      this.showToast(`سيطر على كل بيوت جزيرتك أولاً (${m.captured}/${m.total})`);
+      return false;
+    }
+    const cost = DEFENSE_PRICES.boatPoints;
+    if (this.score < cost) {
+      this.showToast(`تحتاج ${cost} نقطة لشراء المركب القطبي`);
+      return false;
+    }
+    this.score -= cost;
+    this.boatOwned = true;
+    this.boatX = MAINLAND_DOCK.boatSpawnX;
+    this.boatZ = MAINLAND_DOCK.boatSpawnZ;
+    this.boatRotY = MAINLAND_DOCK.angle + Math.PI / 2;
+    this.ensureBoatSpawned();
+    audio.playCaptureFanfare();
+    this.spawnParticles(this.boatX, OCEAN_LEVEL + 1.2, this.boatZ, 0x38bdf8, 20, 5.5);
+    this.showToast('تم شراء المركب القطبي! توجه نحو المرسى الشرقي للإبحار');
+    this.cb.onBoatPurchased?.();
+    this.persistState();
+    this.emitHud();
+    return true;
+  }
+
+  public toggleBoat(): void {
+    if (this.phase !== 'playing' || !this.boatOwned) return;
+    audio.unlock();
+    if (this.inBoat) {
+      const spot = findNearestLandSpot(this.boatX, this.boatZ);
+      if (!spot) {
+        this.showToast('اقترب من الشاطئ أو أحد المراسي للنزول');
+        return;
+      }
+      this.inBoat = false;
+      this.boatSpeed = 0;
+      this.playerX = spot.x;
+      this.playerZ = spot.z;
+      this.playerRig.root.visible = true;
+      audio.playFootstep();
+      this.showToast('نزلت إلى الشاطئ — المركب ينتظرك هنا');
+      this.emitHud();
+      return;
+    }
+
+    const dist = Math.hypot(this.playerX - this.boatX, this.playerZ - this.boatZ);
+    if (dist <= 8.2) {
+      this.inBoat = true;
+      this.boatSpeed = 0;
+      this.playerX = this.boatX;
+      this.playerZ = this.boatZ;
+      this.playerRotY = this.boatRotY;
+      audio.playCoin();
+      this.showToast('أبحِر بالمركب نحو الجزر البعيدة المضيئة على الخريطة!');
+      this.emitHud();
+    } else {
+      this.showToast('اقترب من المركب عند المرسى أولاً');
+    }
+  }
+
   public upgradeItem(kind: 'weapon' | 'coat' | 'tool' | 'ration'): boolean {
     audio.unlock();
     if (kind === 'weapon') {
@@ -1790,7 +2172,7 @@ export class ArcticSurvivalEngine {
       const nz = dirZ / len;
       const mx = this.playerX + nx * 1.1;
       const mz = this.playerZ + nz * 1.1;
-      const my = groundHeightAt(this.playerX, this.playerZ) + 1.3;
+      const my = (this.inBoat ? OCEAN_LEVEL + 0.62 : groundHeightAt(this.playerX, this.playerZ)) + 1.3;
 
       this.spawnBullet(
         mx,
@@ -1892,6 +2274,11 @@ export class ArcticSurvivalEngine {
   public triggerBuildOrInteract(): void {
     if (this.phase !== 'playing') return;
     audio.unlock();
+
+    if (this.inBoat || (this.boatOwned && Math.hypot(this.playerX - this.boatX, this.playerZ - this.boatZ) <= 8.2)) {
+      this.toggleBoat();
+      return;
+    }
 
     for (const rival of this.rivals) {
       if (!rival.captured && Math.hypot(rival.x - this.playerX, rival.z - this.playerZ) < 6.5) {
@@ -2027,12 +2414,14 @@ export class ArcticSurvivalEngine {
 
     this.capturedThisLevel += 1;
     this.totalCapturedAllTime += 1;
-    const coinReward = 130 + rival.stage * 45 + this.level * 25;
-    const scoreReward = 440 + rival.stage * 110;
+    const islandBonus = rival.isIsland ? 380 : 0;
+    const islandCoinBonus = rival.isIsland ? 140 : 0;
+    const coinReward = 130 + rival.stage * 45 + this.level * 25 + islandCoinBonus;
+    const scoreReward = 440 + rival.stage * 110 + islandBonus;
     this.coins += coinReward;
     this.score += scoreReward;
-    this.resources.wood += 4;
-    this.resources.stone += 3;
+    this.resources.wood += rival.isIsland ? 6 : 4;
+    this.resources.stone += rival.isIsland ? 5 : 3;
     this.resources.fur += 2;
     this.resources.rations += 1;
 
@@ -2043,7 +2432,13 @@ export class ArcticSurvivalEngine {
     this.spawnParticles(rival.x, 2.5, rival.z, 0x34d399, 18, 5.8, 5.0, 1.0);
     this.addCallout(`سيطرت على مأوى ${rival.name}!`, '#34d399', rival.x, 4.2, rival.z);
     this.addCallout(`+${scoreReward} نقطة · +${coinReward} عملة`, '#fde047', rival.x, 5.1, rival.z);
-    this.showToast(`تمت السيطرة على مأوى ${rival.name} (+${scoreReward} نقطة)`);
+
+    const mCounts = this.getMainlandCaptureCounts();
+    if (!rival.isIsland && mCounts.total > 0 && mCounts.captured >= mCounts.total && !this.boatOwned) {
+      this.showToast('أحسنت! سيطرت على كامل جزيرتك — فُتح المركب القطبي في المتجر!');
+    } else {
+      this.showToast(`تمت السيطرة على مأوى ${rival.name} (+${scoreReward} نقطة)`);
+    }
 
     this.persistState();
     this.checkLevelCompletion();
@@ -2126,10 +2521,11 @@ export class ArcticSurvivalEngine {
   private checkLevelCompletion(): void {
     if (this.phase !== 'playing') return;
     const goal = getLevelGoal(this.level);
+    const mCounts = this.getMainlandCaptureCounts();
     if (
       this.shelterStage >= goal.targetShelterStage &&
       this.kills >= goal.targetKills &&
-      this.capturedThisLevel >= goal.targetCaptures
+      mCounts.captured >= Math.min(goal.targetCaptures, mCounts.total)
     ) {
       this.levelRewardCoins = 120 + this.level * 55;
       this.levelRewardScore = 400 + this.level * 180;
@@ -2394,12 +2790,14 @@ export class ArcticSurvivalEngine {
       if (this.toastTimer <= 0) this.toastText = null;
     }
 
-    // Periodic Rival Soldier Raid Wave toward player's shelter/wall!
+    // Periodic Rival Soldier Raid Wave toward player's shelter/wall (mainland only)!
     const goal = getLevelGoal(this.level);
     this.raidTimer -= dt;
     if (this.raidTimer <= 0) {
       this.raidTimer = goal.raidIntervalSec;
-      const liveRivalSoldiers = this.enemySoldiers.filter((es) => !es.dead && !es.raiding);
+      const liveRivalSoldiers = this.enemySoldiers.filter(
+        (es) => !es.dead && !es.raiding && !es.rivalId.startsWith('island_')
+      );
       if (liveRivalSoldiers.length > 0) {
         const raiders = liveRivalSoldiers.slice(0, Math.min(2 + Math.floor(this.level / 2), liveRivalSoldiers.length));
         raiders.forEach((es) => {
@@ -2443,9 +2841,21 @@ export class ArcticSurvivalEngine {
     this.currentSky.copy(this.clearSky).lerp(this.stormSky, this.blizzardIntensity);
     (this.scene.background as THREE.Color).copy(this.currentSky);
     this.fog.color.copy(this.currentSky);
-    this.fog.density = THREE.MathUtils.lerp(0.0082, 0.024, this.blizzardIntensity);
+    this.fog.density = THREE.MathUtils.lerp(0.0038, 0.018, this.blizzardIntensity);
     this.sunLight.intensity = THREE.MathUtils.lerp(2.35, 0.72, this.blizzardIntensity);
     if (this.skyUniforms) this.skyUniforms.uStorm.value = this.blizzardIntensity;
+
+    // Gentle ocean surface shimmer & boat bobbing
+    if (this.oceanMesh) {
+      this.oceanMesh.position.y = OCEAN_LEVEL + Math.sin(this.elapsedTime * 1.15) * 0.08;
+    }
+    if (this.boatRig && this.boatOwned) {
+      const bob = Math.sin(this.elapsedTime * 2.1) * 0.09;
+      this.boatRig.hull.position.y = bob;
+      this.boatRig.hull.rotation.z = Math.sin(this.elapsedTime * 1.7) * 0.045;
+      this.boatRig.hull.rotation.x = Math.cos(this.elapsedTime * 1.5) * 0.03 - Math.min(0.08, Math.abs(this.boatSpeed) * 0.004);
+      this.boatRig.flag.rotation.y = Math.sin(this.elapsedTime * 4.5 + this.blizzardIntensity * 5) * 0.35;
+    }
 
     const inHomeWarm = this.isPlayerInWarmShelter();
     audio.updateWind(this.blizzardIntensity, inHomeWarm);
@@ -2461,7 +2871,8 @@ export class ArcticSurvivalEngine {
       }
     } else {
       const coatResist = Math.max(0.22, 1 - (this.upgrades.coatLevel - 1) * 0.14 - outfitBonus);
-      const drain = (1.15 + this.blizzardIntensity * 4.4) * coatResist;
+      const boatFactor = this.inBoat ? 0.62 : 1;
+      const drain = (1.15 + this.blizzardIntensity * 4.4) * coatResist * boatFactor;
       this.warmth = Math.max(0, this.warmth - drain * dt);
       if (this.warmth <= 0) {
         this.playerHp -= (3.8 + this.blizzardIntensity * 2.5) * dt;
@@ -2480,66 +2891,141 @@ export class ArcticSurvivalEngine {
     if (this.keys.has('d') || this.keys.has('arrowright')) ix += 1;
 
     const mag = Math.hypot(ix, iz);
-    if (mag > 0.08) {
-      const clamped = Math.min(1, mag);
-      ix = (ix / mag) * clamped;
-      iz = (iz / mag) * clamped;
-      const sinY = Math.sin(this.cameraYawOffset);
-      const cosY = Math.cos(this.cameraYawOffset);
-      const wx = ix * cosY + iz * sinY;
-      const wz = -ix * sinY + iz * cosY;
+    if (this.inBoat && this.boatRig) {
+      if (mag > 0.08) {
+        const clamped = Math.min(1, mag);
+        ix = (ix / mag) * clamped;
+        iz = (iz / mag) * clamped;
+        const sinY = Math.sin(this.cameraYawOffset);
+        const cosY = Math.cos(this.cameraYawOffset);
+        const wx = ix * cosY + iz * sinY;
+        const wz = -ix * sinY + iz * cosY;
 
-      const moveSpeed = (6.8 - this.blizzardIntensity * 0.9) * (this.warmth < 15 ? 0.85 : 1);
-      const nx = this.playerX + wx * moveSpeed * dt;
-      const nz = this.playerZ + wz * moveSpeed * dt;
-      if (Math.hypot(nx, nz) < WORLD_PLAY_RADIUS - 2) {
-        this.playerX = nx;
-        this.playerZ = nz;
-      }
+        const targetSpeed = (14.5 - this.blizzardIntensity * 2.0) * clamped;
+        this.boatSpeed = THREE.MathUtils.damp(this.boatSpeed, targetSpeed, 5.5, dt);
 
-      if (this.cameraMode === 'first') {
-        this.playerRotY = Math.atan2(-sinY, -cosY);
-      } else {
+        const nx = this.boatX + wx * this.boatSpeed * dt;
+        const nz = this.boatZ + wz * this.boatSpeed * dt;
+        if (Math.hypot(nx, nz) < WORLD_MAP_LIMIT && isSailableWater(nx, nz)) {
+          this.boatX = nx;
+          this.boatZ = nz;
+        } else if (Math.hypot(nx, this.boatZ) < WORLD_MAP_LIMIT && isSailableWater(nx, this.boatZ)) {
+          this.boatX = nx;
+        } else if (Math.hypot(this.boatX, nz) < WORLD_MAP_LIMIT && isSailableWater(this.boatX, nz)) {
+          this.boatZ = nz;
+        }
+
         const targetYaw = Math.atan2(wx, wz);
-        let diff = targetYaw - this.playerRotY;
+        let diff = targetYaw - this.boatRotY;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.playerRotY += diff * Math.min(1, dt * 13);
-      }
+        this.boatRotY += diff * Math.min(1, dt * 8.5);
 
-      this.playerAnimPhase += dt * 11 * clamped;
-      audio.playFootstep();
-    } else {
-      if (this.cameraMode === 'first') {
-        this.playerRotY = Math.atan2(-Math.sin(this.cameraYawOffset), -Math.cos(this.cameraYawOffset));
-      }
-      this.playerAnimPhase += dt * 2.0;
-    }
-
-    const moving = mag > 0.1;
-    const legSwing = moving ? Math.sin(this.playerAnimPhase) * 0.58 : 0;
-    this.playerRig.leftLeg.rotation.x = legSwing;
-    this.playerRig.rightLeg.rotation.x = -legSwing;
-    this.playerRig.leftArm.rotation.x = -legSwing * 0.65;
-    this.playerRig.bodyPivot.position.y = moving
-      ? Math.abs(Math.cos(this.playerAnimPhase)) * 0.08
-      : Math.sin(this.playerAnimPhase) * 0.02;
-
-    if (this.swingCooldown > 0) this.swingCooldown -= dt;
-    if (this.swingTimer > 0) {
-      this.swingTimer -= dt;
-      if (TOOL_SPECS[this.activeTool].isGun) {
-        this.playerRig.rightArm.rotation.x = -1.38 + this.swingTimer * 2.0;
+        this.wakeTimer -= dt;
+        if (this.wakeTimer <= 0) {
+          this.wakeTimer = 0.08;
+          this.spawnParticles(
+            this.boatX - Math.sin(this.boatRotY) * 2.8,
+            OCEAN_LEVEL + 0.16,
+            this.boatZ - Math.cos(this.boatRotY) * 2.8,
+            0xe0f2fe,
+            2,
+            1.6,
+            -0.6,
+            0.55
+          );
+        }
       } else {
-        const s = Math.sin((1 - this.swingTimer / 0.24) * Math.PI);
-        this.playerRig.rightArm.rotation.x = -0.9 - s * 1.15;
-        this.playerRig.rightArm.rotation.z = -0.25 + s * 0.35;
+        this.boatSpeed = THREE.MathUtils.damp(this.boatSpeed, 0, 4.5, dt);
       }
+
+      this.boatRig.root.position.set(this.boatX, OCEAN_LEVEL + 0.08, this.boatZ);
+      this.boatRig.root.rotation.y = this.boatRotY;
+      this.playerX = this.boatX;
+      this.playerZ = this.boatZ;
+      this.playerRotY = this.boatRotY;
+      this.playerRig.root.position.set(this.boatX, OCEAN_LEVEL + 0.62, this.boatZ);
+      this.playerRig.root.rotation.y = this.boatRotY;
+      this.playerRig.leftLeg.rotation.x = 0;
+      this.playerRig.rightLeg.rotation.x = 0;
+      this.playerRig.leftArm.rotation.x = -0.5;
+      this.playerRig.rightArm.rotation.x = -0.5;
     } else {
-      this.playerRig.rightArm.rotation.x = TOOL_SPECS[this.activeTool].isGun
-        ? -1.25
-        : -0.3 + legSwing * 0.4;
-      this.playerRig.rightArm.rotation.z = 0;
+      if (mag > 0.08) {
+        const clamped = Math.min(1, mag);
+        ix = (ix / mag) * clamped;
+        iz = (iz / mag) * clamped;
+        const sinY = Math.sin(this.cameraYawOffset);
+        const cosY = Math.cos(this.cameraYawOffset);
+        const wx = ix * cosY + iz * sinY;
+        const wz = -ix * sinY + iz * cosY;
+
+        const moveSpeed = (7.2 - this.blizzardIntensity * 0.9) * (this.warmth < 15 ? 0.85 : 1);
+        const nx = this.playerX + wx * moveSpeed * dt;
+        const nz = this.playerZ + wz * moveSpeed * dt;
+        const canStep = (x: number, z: number) =>
+          Math.hypot(x, z) < WORLD_MAP_LIMIT &&
+          (isOnWalkableLand(x, z) || this.isNearDockOrWaterWalkway(x, z));
+
+        if (canStep(nx, nz)) {
+          this.playerX = nx;
+          this.playerZ = nz;
+        } else if (canStep(nx, this.playerZ)) {
+          this.playerX = nx;
+        } else if (canStep(this.playerX, nz)) {
+          this.playerZ = nz;
+        }
+
+        if (this.cameraMode === 'first') {
+          this.playerRotY = Math.atan2(-sinY, -cosY);
+        } else {
+          const targetYaw = Math.atan2(wx, wz);
+          let diff = targetYaw - this.playerRotY;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.playerRotY += diff * Math.min(1, dt * 13);
+        }
+
+        this.playerAnimPhase += dt * 11 * clamped;
+        audio.playFootstep();
+      } else {
+        if (this.cameraMode === 'first') {
+          this.playerRotY = Math.atan2(-Math.sin(this.cameraYawOffset), -Math.cos(this.cameraYawOffset));
+        }
+        this.playerAnimPhase += dt * 2.0;
+      }
+
+      const moving = mag > 0.1;
+      const legSwing = moving ? Math.sin(this.playerAnimPhase) * 0.58 : 0;
+      this.playerRig.leftLeg.rotation.x = legSwing;
+      this.playerRig.rightLeg.rotation.x = -legSwing;
+      this.playerRig.leftArm.rotation.x = -legSwing * 0.65;
+      this.playerRig.bodyPivot.position.y = moving
+        ? Math.abs(Math.cos(this.playerAnimPhase)) * 0.08
+        : Math.sin(this.playerAnimPhase) * 0.02;
+
+      if (this.swingCooldown > 0) this.swingCooldown -= dt;
+      if (this.swingTimer > 0) {
+        this.swingTimer -= dt;
+        if (TOOL_SPECS[this.activeTool].isGun) {
+          this.playerRig.rightArm.rotation.x = -1.38 + this.swingTimer * 2.0;
+        } else {
+          const s = Math.sin((1 - this.swingTimer / 0.24) * Math.PI);
+          this.playerRig.rightArm.rotation.x = -0.9 - s * 1.15;
+          this.playerRig.rightArm.rotation.z = -0.25 + s * 0.35;
+        }
+      } else {
+        this.playerRig.rightArm.rotation.x = TOOL_SPECS[this.activeTool].isGun
+          ? -1.25
+          : -0.3 + legSwing * 0.4;
+        this.playerRig.rightArm.rotation.z = 0;
+      }
+
+      const py = this.isNearDockOrWaterWalkway(this.playerX, this.playerZ)
+        ? Math.max(groundHeightAt(this.playerX, this.playerZ), OCEAN_LEVEL + 0.45)
+        : groundHeightAt(this.playerX, this.playerZ);
+      this.playerRig.root.position.set(this.playerX, py, this.playerZ);
+      this.playerRig.root.rotation.y = this.playerRotY;
     }
 
     if (this.playerHitFlash > 0) {
@@ -2548,13 +3034,7 @@ export class ArcticSurvivalEngine {
       this.playerRig.flashMaterials.forEach((m) => m.emissive.setHex(em));
     }
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
-
-    this.playerRig.root.position.set(
-      this.playerX,
-      groundHeightAt(this.playerX, this.playerZ),
-      this.playerZ
-    );
-    this.playerRig.root.rotation.y = this.playerRotY;
+    if (this.swingCooldown > 0 && this.inBoat) this.swingCooldown -= dt;
 
     for (const node of this.nodes) {
       if (node.depleted) {
@@ -2791,8 +3271,12 @@ export class ArcticSurvivalEngine {
 
         if (!stopAtWall && dist > 10.5 && (es.raiding || Math.hypot(es.x - es.homeX, es.z - es.homeZ) < 16)) {
           const spd = es.raiding ? 3.8 : 3.2;
-          es.x += (dx / dist) * spd * dt;
-          es.z += (dz / dist) * spd * dt;
+          const enx = es.x + (dx / dist) * spd * dt;
+          const enz = es.z + (dz / dist) * spd * dt;
+          if (isOnWalkableLand(enx, enz)) {
+            es.x = enx;
+            es.z = enz;
+          }
           es.animPhase += dt * 7.5;
           const sw = Math.sin(es.animPhase) * 0.44;
           es.rig.leftLeg.rotation.x = sw;
@@ -3142,7 +3626,7 @@ export class ArcticSurvivalEngine {
           if (wallActive && playerInsideWall && Math.hypot(nx, nz) < wallRadius + 0.9) {
             e.state = 'windup';
             e.stateTimer = 0.42;
-          } else {
+          } else if (isOnWalkableLand(nx, nz)) {
             e.x = nx;
             e.z = nz;
           }
@@ -3157,7 +3641,7 @@ export class ArcticSurvivalEngine {
         }
         const px = e.x + Math.sin(e.rotY) * (e.speed * 0.32) * dt;
         const pz = e.z + Math.cos(e.rotY) * (e.speed * 0.32) * dt;
-        if (Math.hypot(px - e.homeX, pz - e.homeZ) < 10 && Math.hypot(px, pz) > (wallActive ? 9.6 : 7.5)) {
+        if (Math.hypot(px - e.homeX, pz - e.homeZ) < 10 && Math.hypot(px, pz) > (wallActive ? 9.6 : 7.5) && isOnWalkableLand(px, pz)) {
           e.x = px;
           e.z = pz;
         } else {
@@ -3218,8 +3702,12 @@ export class ArcticSurvivalEngine {
           r.guardTimer = 0.48;
         } else if (dist > 2.2) {
           const spd = 3.9 + Math.min(1.4, this.level * 0.15);
-          r.guardX += (dx / dist) * spd * dt;
-          r.guardZ += (dz / dist) * spd * dt;
+          const gnx = r.guardX + (dx / dist) * spd * dt;
+          const gnz = r.guardZ + (dz / dist) * spd * dt;
+          if (isOnWalkableLand(gnx, gnz)) {
+            r.guardX = gnx;
+            r.guardZ = gnz;
+          }
           r.guardAnimPhase += dt * 8.5;
         }
       } else {
@@ -3384,7 +3872,7 @@ export class ArcticSurvivalEngine {
         Math.hypot(this.joyX, this.joyY) > 0.12;
 
       const eyeY =
-        groundHeightAt(this.playerX, this.playerZ) +
+        (this.inBoat ? OCEAN_LEVEL + 0.62 : groundHeightAt(this.playerX, this.playerZ)) +
         1.68 +
         (moving ? Math.abs(Math.cos(this.playerAnimPhase)) * 0.065 : Math.sin(this.playerAnimPhase) * 0.015);
 
@@ -3416,23 +3904,20 @@ export class ArcticSurvivalEngine {
       this.fpGroup.visible = false;
 
       const isMobilePortrait = this.container.clientWidth < 680;
-      const dist = isMobilePortrait ? 15.8 : 13.5;
-      const height = isMobilePortrait ? 10.2 : 8.4;
+      const dist = this.inBoat ? (isMobilePortrait ? 20.5 : 17.5) : (isMobilePortrait ? 15.8 : 13.5);
+      const height = this.inBoat ? (isMobilePortrait ? 12.8 : 10.6) : (isMobilePortrait ? 10.2 : 8.4);
 
+      const focusY = this.inBoat ? OCEAN_LEVEL + 0.8 : groundHeightAt(this.playerX, this.playerZ);
       const tx = this.playerX + Math.sin(this.cameraYawOffset) * dist;
       const tz = this.playerZ + Math.cos(this.cameraYawOffset) * dist;
-      const ty = groundHeightAt(this.playerX, this.playerZ) + height;
+      const ty = focusY + height;
 
       _v3.set(tx, ty, tz);
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _v3.x, 7, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _v3.y, 7, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _v3.z, 7, dt);
 
-      _v3CamTarget.set(
-        this.playerX + sx,
-        groundHeightAt(this.playerX, this.playerZ) + 1.35 + sy,
-        this.playerZ
-      );
+      _v3CamTarget.set(this.playerX + sx, focusY + 1.35 + sy, this.playerZ);
       this.camera.lookAt(_v3CamTarget);
     }
 
@@ -3443,6 +3928,15 @@ export class ArcticSurvivalEngine {
 
   private computeActionPrompt(): ActionPrompt | null {
     if (this.phase !== 'playing') return null;
+
+    if (this.inBoat) {
+      return findNearestLandSpot(this.boatX, this.boatZ)
+        ? { label: 'انزل للشاطئ', kind: 'disembark', canDo: true }
+        : null;
+    }
+    if (this.boatOwned && Math.hypot(this.playerX - this.boatX, this.playerZ - this.boatZ) <= 8.2) {
+      return { label: 'اركب المركب', kind: 'board', canDo: true };
+    }
 
     for (const r of this.rivals) {
       if (!r.captured && Math.hypot(r.x - this.playerX, r.z - this.playerZ) < 7.2) {
@@ -3492,11 +3986,20 @@ export class ArcticSurvivalEngine {
     const minimapEntities: MinimapEntity[] = [
       { x: HOME_PLOT.x, z: HOME_PLOT.z, kind: 'home' },
     ];
+    if (this.boatOwned) {
+      minimapEntities.push({ x: this.boatX, z: this.boatZ, kind: 'boat' });
+    }
     for (const r of this.rivals) {
       minimapEntities.push({
         x: r.x,
         z: r.z,
-        kind: r.captured ? 'rivalCaptured' : 'rival',
+        kind: r.isIsland
+          ? r.captured
+            ? 'islandRivalCaptured'
+            : 'islandRival'
+          : r.captured
+          ? 'rivalCaptured'
+          : 'rival',
         label: r.name,
       });
     }
@@ -3572,6 +4075,12 @@ export class ArcticSurvivalEngine {
       };
     });
 
+    const mCounts = this.getMainlandCaptureCounts();
+    const iCounts = this.getIslandCaptureCounts();
+    const nearBoat =
+      this.boatOwned && !this.inBoat && Math.hypot(this.playerX - this.boatX, this.playerZ - this.boatZ) <= 8.2;
+    const canDisembark = this.inBoat && Boolean(findNearestLandSpot(this.boatX, this.boatZ));
+
     this.cb.onHud({
       phase: this.phase,
       level: this.level,
@@ -3624,6 +4133,17 @@ export class ArcticSurvivalEngine {
       soldierOrder: this.soldierOrder,
       enemySoldiersAlive: this.enemySoldiers.filter((es) => !es.dead).length,
       musicTrack: audio.getTrack(),
+      boatOwned: this.boatOwned,
+      boatUnlocked: this.isBoatUnlocked(),
+      inBoat: this.inBoat,
+      nearBoat,
+      canDisembark,
+      mainlandCaptured: mCounts.captured,
+      mainlandTotal: mCounts.total,
+      islandsCaptured: iCounts.captured,
+      islandsTotal: iCounts.total,
+      boatX: this.boatX,
+      boatZ: this.boatZ,
     });
   }
 

@@ -1109,3 +1109,232 @@ export function buildSupplyCrate(mats: MaterialLibrary): THREE.Group {
 
   return g;
 }
+
+export interface BoatRig {
+  root: THREE.Group;
+  hull: THREE.Group;
+  lanternLight: THREE.PointLight | null;
+  flag: THREE.Mesh;
+}
+
+export function buildArcticBoat(mats: MaterialLibrary): BoatRig {
+  const root = new THREE.Group();
+  const hull = new THREE.Group();
+  root.add(hull);
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: 0x163a5f,
+    roughness: 0.46,
+    metalness: 0.14,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.45,
+    metalness: 0.18,
+  });
+  const deckMat = mats.timber;
+  const darkWoodMat = mats.bark;
+  const buoyMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    roughness: 0.52,
+    metalness: 0.05,
+  });
+
+  // Main keel & hull bottom
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 4.6), hullMat);
+  keel.position.set(0, 0.22, -0.2);
+  keel.castShadow = true;
+  keel.receiveShadow = true;
+  hull.add(keel);
+
+  // Pointed prow (+Z forward)
+  const prowGeo = new THREE.ConeGeometry(1.52, 2.2, 4);
+  prowGeo.rotateX(Math.PI / 2);
+  prowGeo.rotateZ(Math.PI / 4);
+  const prow = new THREE.Mesh(prowGeo, hullMat);
+  prow.scale.set(0.98, 0.46, 1.0);
+  prow.position.set(0, 0.38, 2.95);
+  prow.castShadow = true;
+  hull.add(prow);
+
+  // Amber side bumper strakes
+  const railL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 4.8), trimMat);
+  railL.position.set(-1.12, 0.62, -0.15);
+  railL.castShadow = true;
+  const railR = railL.clone();
+  railR.position.x = 1.12;
+  hull.add(railL, railR);
+
+  // Slatted wooden gunwale walls
+  const gunwaleL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 4.65), darkWoodMat);
+  gunwaleL.position.set(-1.05, 0.88, -0.2);
+  const gunwaleR = gunwaleL.clone();
+  gunwaleR.position.x = 1.05;
+  const stern = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.72, 0.22), hullMat);
+  stern.position.set(0, 0.52, -2.5);
+  stern.castShadow = true;
+  hull.add(gunwaleL, gunwaleR, stern);
+
+  // Deck floor planks
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.14, 4.5), deckMat);
+  deck.position.set(0, 0.48, -0.18);
+  deck.receiveShadow = true;
+  hull.add(deck);
+
+  // Cross benches
+  [-1.35, 0.2, 1.45].forEach((bz) => {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.42), darkWoodMat);
+    bench.position.set(0, 0.76, bz);
+    bench.castShadow = true;
+    hull.add(bench);
+  });
+
+  // Helm console & brass wheel
+  const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.78, 0.5), darkWoodMat);
+  consoleBox.position.set(0, 0.9, 0.88);
+  consoleBox.castShadow = true;
+  hull.add(consoleBox);
+
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 6, 12), mats.gold);
+  wheel.position.set(0, 1.24, 0.58);
+  wheel.rotation.x = 0.3;
+  hull.add(wheel);
+
+  // Aft outboard motor & rudder
+  const motorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 0.56), mats.metal);
+  motorHousing.position.set(0, 0.95, -2.68);
+  motorHousing.castShadow = true;
+  const motorShaft = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.85, 0.2), mats.metal);
+  motorShaft.position.set(0, 0.35, -2.72);
+  hull.add(motorHousing, motorShaft);
+
+  // Mast, warm bow lantern, and waving pennant flag
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 2.7, 7), darkWoodMat);
+  mast.position.set(0, 1.95, 1.65);
+  mast.castShadow = true;
+  hull.add(mast);
+
+  const crossArm = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.08), darkWoodMat);
+  crossArm.position.set(0, 2.72, 1.65);
+  hull.add(crossArm);
+
+  const lanternGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.16, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a })
+  );
+  lanternGlow.position.set(0, 2.52, 1.9);
+  hull.add(lanternGlow);
+
+  const lanternLight = new THREE.PointLight(0xfbbf24, 4.2, 14, 2);
+  lanternLight.position.set(0, 2.52, 1.95);
+  hull.add(lanternLight);
+
+  const flagMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    roughness: 0.65,
+    side: THREE.DoubleSide,
+  });
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.44, 2, 1), flagMat);
+  flag.position.set(0.46, 3.05, 1.65);
+  hull.add(flag);
+
+  // Life-ring buoy mounted on starboard rail
+  const buoy = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.085, 8, 14), buoyMat);
+  buoy.position.set(1.22, 0.72, -0.75);
+  buoy.rotation.y = Math.PI / 2;
+  hull.add(buoy);
+
+  return { root, hull, lanternLight, flag };
+}
+
+export function buildWoodenDock(mats: MaterialLibrary, length = 14): THREE.Group {
+  const g = new THREE.Group();
+  const deckY = 0.25;
+  const width = 4.2;
+
+  // Main deck planks along +X direction (starting at x=0 shoreward, extending to x=length seaward)
+  const plankCount = Math.max(8, Math.round(length / 0.85));
+  const step = length / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    const plank = new THREE.Mesh(
+      new THREE.BoxGeometry(step * 0.86, 0.18, width),
+      i % 2 === 0 ? mats.timber : mats.bark
+    );
+    plank.position.set(i * step + step * 0.5, deckY, 0);
+    plank.receiveShadow = true;
+    plank.castShadow = true;
+    g.add(plank);
+  }
+
+  // Side beams
+  [-width / 2 + 0.2, width / 2 - 0.2].forEach((bz) => {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(length, 0.28, 0.26), mats.bark);
+    beam.position.set(length / 2, deckY - 0.16, bz);
+    beam.castShadow = true;
+    g.add(beam);
+  });
+
+  // Pilings into ocean water
+  const pairCount = Math.max(3, Math.round(length / 4.2));
+  for (let i = 0; i <= pairCount; i++) {
+    const px = 0.8 + (i / pairCount) * (length - 1.4);
+    [-width / 2 + 0.22, width / 2 - 0.22].forEach((pz) => {
+      const postH = i === pairCount ? 4.4 : 3.2;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, postH, 7), mats.bark);
+      post.position.set(px, deckY + (i === pairCount ? 0.5 : -0.25) - (postH - 2.6) * 0.3, pz);
+      post.castShadow = true;
+      g.add(post);
+
+      // Harbor lanterns on the seaward end pilings
+      if (i === pairCount) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.46), mats.metal);
+        cap.position.set(px, deckY + 1.98, pz);
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xfde047 })
+        );
+        bulb.position.set(px, deckY + 1.72, pz);
+        g.add(cap, bulb);
+      }
+    });
+  }
+
+  // End bumper & mooring bollards
+  const endLight = new THREE.PointLight(0xfbbf24, 5.2, 18, 2);
+  endLight.position.set(length - 0.6, deckY + 2.1, 0);
+  g.add(endLight);
+
+  return g;
+}
+
+export function buildIslandBeacon(mats: MaterialLibrary, accentColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.45, 1.1, 7), mats.rock);
+  base.position.y = 0.55;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  g.add(base);
+
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.58, 5.8, 7), mats.timber);
+  post.position.y = 3.5;
+  post.castShadow = true;
+  g.add(post);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.62, 0.4, 8), mats.metal);
+  collar.position.y = 6.2;
+  g.add(collar);
+
+  const orb = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.58, 1),
+    new THREE.MeshBasicMaterial({ color: accentColor })
+  );
+  orb.position.y = 7.0;
+  g.add(orb);
+
+  const beaconLight = new THREE.PointLight(accentColor, 6.0, 26, 2);
+  beaconLight.position.y = 7.1;
+  g.add(beaconLight);
+
+  return g;
+}
+

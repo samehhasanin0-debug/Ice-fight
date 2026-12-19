@@ -289,6 +289,14 @@ export const UI_TEXT = {
     fullLabel: 'مكتمل',
     intactLabel: 'سليم',
     repairLabel: 'إصلاح',
+    boatTitle: 'المركب القطبي السريع',
+    boatDesc: 'للإبحار إلى الجزر البعيدة والسطو على معاقلها والغنائم الكبرى',
+    boatLocked: 'سيطر على بيوت جزيرتك أولاً',
+    boatOwnedLabel: 'متاح عند المرسى',
+    boardBoat: 'اركب المركب',
+    disembarkBoat: 'انزل للشاطئ',
+    islandsLabel: 'الجزر',
+    sailToIslands: 'استكشف الجزر بالمركب',
     upgWeapon: 'تطوير قوة الأسلحة',
     upgWeaponDesc: '+9 ضرر لجميع الأسلحة اليدوية والآلية',
     upgCoat: 'تعزيز المعطف الحراري',
@@ -299,13 +307,23 @@ export const UI_TEXT = {
     upgRationDesc: 'تستعيد 40 صحة و25 دفء فوراً',
     friendsTitle: 'الأصدقاء واللعب أونلاين',
     connectedAs: 'متصل كـ',
-    connecting: 'جارٍ الاتصال بالخادم...',
-    friendPlaceholder: 'اكتب اسم الصديق المسجل في اللعبة...',
+    connecting: 'غير متصل — جارٍ المحاولة...',
+    friendPlaceholder: 'اسم الصديق أو كوده (مثال: K4M92)...',
     invite: 'دعوة',
+    yourCode: 'كودك الخاص',
+    copy: 'نسخ',
+    copied: 'تم النسخ',
+    joinCodePlaceholder: 'أدخل كود صديقك للانضمام مباشرة...',
+    joinBtn: 'انضمام',
+    retryConnect: 'إعادة الاتصال',
+    serverUrlLabel: 'رابط الخادم (للتطبيق على الجوال)',
+    serverUrlPlaceholder: 'https://...',
+    connectServer: 'اتصال',
+    moreControls: 'التحكم',
     inTeamRoom: 'أنت داخل فريق مشترك مع أصدقائك',
     leave: 'مغادرة',
     onlineNow: 'اللاعبون المتصلون الآن',
-    noOthersOnline: 'لا يوجد لاعبون آخرون متصلون حالياً — افتح اللعبة من جهاز آخر باسم مختلف ودعُ صديقك للانضمام!',
+    noOthersOnline: 'لا يوجد لاعبون آخرون متصلون حالياً — شارك كودك أو افتح اللعبة من جهاز آخر!',
     adventurerM: 'مغامِر',
     adventurerF: 'مغامِرة',
     inRoomWithYou: 'معك في الغرفة',
@@ -415,6 +433,14 @@ export const UI_TEXT = {
     fullLabel: 'Maxed',
     intactLabel: 'Intact',
     repairLabel: 'Repair',
+    boatTitle: 'Arctic Expedition Boat',
+    boatDesc: 'Sail across the ocean to raid distant islands & claim rich loot',
+    boatLocked: 'Capture all home island bases first',
+    boatOwnedLabel: 'Docked at harbor',
+    boardBoat: 'Board Boat',
+    disembarkBoat: 'Go Ashore',
+    islandsLabel: 'Islands',
+    sailToIslands: 'Sail to Outer Islands',
     upgWeapon: 'Upgrade Weapons',
     upgWeaponDesc: '+9 damage to all melee & automatic weapons',
     upgCoat: 'Thermal Coat Armor',
@@ -425,13 +451,23 @@ export const UI_TEXT = {
     upgRationDesc: 'Restores 40 HP & 25 warmth immediately',
     friendsTitle: 'Friends & Online Play',
     connectedAs: 'Connected as',
-    connecting: 'Connecting to server...',
-    friendPlaceholder: 'Enter registered friend name...',
+    connecting: 'Disconnected — retrying...',
+    friendPlaceholder: 'Friend name or code (e.g. K4M92)...',
     invite: 'Invite',
+    yourCode: 'Your Code',
+    copy: 'Copy',
+    copied: 'Copied',
+    joinCodePlaceholder: 'Enter friend code to join directly...',
+    joinBtn: 'Join',
+    retryConnect: 'Reconnect',
+    serverUrlLabel: 'Server URL (for mobile APK)',
+    serverUrlPlaceholder: 'https://...',
+    connectServer: 'Connect',
+    moreControls: 'Controls',
     inTeamRoom: 'You are in a shared team room with friends',
     leave: 'Leave',
     onlineNow: 'Players online now',
-    noOthersOnline: 'No other players online right now — open on another device with a different name to invite!',
+    noOthersOnline: 'No other players online right now — share your code or open on another device!',
     adventurerM: 'Explorer',
     adventurerF: 'Explorer',
     inRoomWithYou: 'in your room',
@@ -462,3 +498,63 @@ export const UI_TEXT = {
     gotIt: 'Got it',
   },
 } as const;
+
+export function formatInviteFeedback(
+  language: Language,
+  code: string | undefined,
+  targetName: string | undefined,
+  fallback: string
+): string {
+  const name = targetName || '';
+  if (language === 'en') {
+    switch (code) {
+      case 'sent':
+        return `Invite sent to ${name}`;
+      case 'joined':
+        return `Joined ${name}'s team!`;
+      case 'peer_joined':
+        return `${name} joined your team!`;
+      case 'declined':
+        return `${name} declined the invite`;
+      case 'empty':
+        return 'Enter a friend name or code first';
+      case 'self':
+        return 'You cannot invite or join yourself';
+      case 'not_found':
+        return `Player "${name}" is not online right now`;
+      case 'code_not_found':
+        return `No online player found with code ${name}`;
+      case 'offline':
+        return 'That player is currently offline';
+      case 'disconnected':
+        return 'Disconnected from server — tap Reconnect';
+      default:
+        return fallback;
+    }
+  }
+  switch (code) {
+    case 'sent':
+      return `تم إرسال دعوة إلى ${name}`;
+    case 'joined':
+      return `انضممت إلى فريق ${name}!`;
+    case 'peer_joined':
+      return `انضم ${name} إلى فريقك!`;
+    case 'declined':
+      return `رفض ${name} الدعوة`;
+    case 'empty':
+      return 'اكتب اسم الصديق أو الكود أولاً';
+    case 'self':
+      return 'لا يمكنك دعوة نفسك أو الانضمام لكودك';
+    case 'not_found':
+      return `اللاعب "${name}" غير متصل حالياً`;
+    case 'code_not_found':
+      return `لم يتم العثور على لاعب متصل بالكود ${name}`;
+    case 'offline':
+      return 'هذا اللاعب غير متصل حالياً';
+    case 'disconnected':
+      return 'غير متصل بالخادم — اضغط إعادة الاتصال';
+    default:
+      return fallback;
+  }
+}
+

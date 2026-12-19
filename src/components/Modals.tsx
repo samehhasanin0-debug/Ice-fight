@@ -3,14 +3,21 @@ import {
   BrickWall,
   Check,
   Coins,
+  Copy,
   Crosshair,
   Heart,
+  Lock,
+  LogIn,
+  RefreshCw,
   Shield,
+  Ship,
   Shirt,
   Sword,
   Trophy,
   UserPlus,
   Users,
+  Wifi,
+  WifiOff,
   Wrench,
   X,
 } from 'lucide-react';
@@ -80,6 +87,7 @@ export function ShopModal({
   onHireSoldier,
   onBuyTurret,
   onBuyWall,
+  onBuyBoat,
 }: {
   language: Language;
   hud: HudSnapshot;
@@ -90,6 +98,7 @@ export function ShopModal({
   onHireSoldier: () => void;
   onBuyTurret: () => void;
   onBuyWall: () => void;
+  onBuyBoat: () => void;
 }) {
   const t = UI_TEXT[language];
   const [tab, setTab] = useState<ShopTab>('weapons');
@@ -349,6 +358,51 @@ export function ShopModal({
                     : `${wallCost} ${t.pointsUnit}`}
                 </button>
               </div>
+
+              {/* Arctic Boat — locked until player controls entire home island */}
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-sky-950/35 border border-sky-400/30">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="shrink-0 w-10 h-10 rounded-lg bg-sky-900/70 border border-sky-400/40 flex items-center justify-center text-cyan-300">
+                    {hud.boatUnlocked || hud.boatOwned ? (
+                      <Ship className="w-5 h-5" />
+                    ) : (
+                      <Lock className="w-5 h-5 text-amber-300" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                      <span>{t.boatTitle}</span>
+                    </div>
+                    <div className="text-xs text-sky-100/75">
+                      {hud.boatOwned
+                        ? t.boatOwnedLabel
+                        : hud.boatUnlocked
+                        ? t.boatDesc
+                        : `${t.boatLocked} (${hud.mainlandCaptured}/${hud.mainlandTotal})`}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={hud.boatOwned || !hud.boatUnlocked || hud.score < DEFENSE_PRICES.boatPoints}
+                  onClick={onBuyBoat}
+                  className={`shrink-0 min-h-[42px] px-3.5 rounded-lg text-xs font-extrabold tabular-nums transition-colors whitespace-nowrap ${
+                    hud.boatOwned
+                      ? 'bg-emerald-900/70 text-emerald-200'
+                      : !hud.boatUnlocked
+                      ? 'bg-white/10 text-amber-200/80 cursor-not-allowed'
+                      : hud.score >= DEFENSE_PRICES.boatPoints
+                      ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                      : 'bg-white/10 text-white/35 cursor-not-allowed'
+                  }`}
+                >
+                  {hud.boatOwned
+                    ? t.equipped
+                    : !hud.boatUnlocked
+                    ? `${hud.mainlandCaptured}/${hud.mainlandTotal}`
+                    : `${DEFENSE_PRICES.boatPoints} ${t.pointsUnit}`}
+                </button>
+              </div>
             </>
           )}
 
@@ -428,53 +482,130 @@ export function FriendsModal({
   language,
   connected,
   selfId,
+  selfCode,
   playerName,
   roomId,
   onlinePlayers,
   statusMsg,
+  statusOk,
+  savedServerUrl,
   onInviteByName,
+  onInviteById,
+  onJoinByCode,
   onLeaveRoom,
+  onRetryConnect,
+  onSaveServerUrl,
   onClose,
 }: {
   language: Language;
   connected: boolean;
   selfId: string;
+  selfCode: string;
   playerName: string;
   roomId: string;
   onlinePlayers: OnlinePlayerInfo[];
   statusMsg: string | null;
+  statusOk: boolean;
+  savedServerUrl: string;
   onInviteByName: (name: string) => void;
+  onInviteById: (id: string) => void;
+  onJoinByCode: (code: string) => void;
   onLeaveRoom: () => void;
+  onRetryConnect: () => void;
+  onSaveServerUrl: (url: string) => void;
   onClose: () => void;
 }) {
   const t = UI_TEXT[language];
   const [friendName, setFriendName] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [showServerBox, setShowServerBox] = useState(!connected);
+  const [serverDraft, setServerDraft] = useState(savedServerUrl);
   const others = onlinePlayers.filter((p) => p.id !== selfId);
   const inTeamRoom = roomId.startsWith('team_');
 
+  const handleCopyCode = () => {
+    if (!selfCode) return;
+    const done = () => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(selfCode).then(done).catch(() => {
+        fallbackCopy(selfCode);
+        done();
+      });
+    } else {
+      fallbackCopy(selfCode);
+      done();
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-sky-400/35 bg-[rgba(11,22,36,0.97)] p-5 shadow-2xl">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-sky-400" />
-            <div>
-              <h2 className="font-display text-lg font-extrabold text-white">{t.friendsTitle}</h2>
-              <p className="text-xs text-white/65">
+    <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-sky-400/35 bg-[rgba(11,22,36,0.97)] p-4 sm:p-5 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-3 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {connected ? (
+              <Wifi className="w-5 h-5 text-emerald-400 shrink-0" />
+            ) : (
+              <WifiOff className="w-5 h-5 text-rose-400 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <h2 className="font-display text-lg font-extrabold text-white truncate">{t.friendsTitle}</h2>
+              <p className="text-xs text-white/70 truncate">
                 {connected ? `${t.connectedAs} ${playerName}` : t.connecting}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.close}
-            className="min-h-[42px] min-w-[42px] rounded-lg bg-white/10 hover:bg-white/15 text-white flex items-center justify-center"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!connected && (
+              <button
+                type="button"
+                onClick={onRetryConnect}
+                aria-label={t.retryConnect}
+                className="min-h-[38px] px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 text-xs font-bold flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{t.retryConnect}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.close}
+              className="min-h-[38px] min-w-[38px] rounded-lg bg-white/10 hover:bg-white/15 text-white flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
+        {/* Your Shareable Friend Code */}
+        {connected && selfCode && (
+          <div className="mb-3 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-950/60 border border-sky-400/30">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-sky-200/80 font-bold">{t.yourCode}:</span>
+              <span
+                dir="ltr"
+                className="font-mono text-base font-extrabold tracking-[0.18em] text-amber-300 select-all"
+              >
+                {selfCode}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="min-h-[34px] px-3 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 border border-sky-300/40 text-sky-100 text-xs font-bold flex items-center gap-1"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? t.copied : t.copy}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Invite by Name or Code */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -483,27 +614,96 @@ export function FriendsModal({
               setFriendName('');
             }
           }}
-          className="flex gap-2 mb-3"
+          className="flex gap-2 mb-2"
         >
           <input
             type="text"
             value={friendName}
             onChange={(e) => setFriendName(e.target.value)}
             placeholder={t.friendPlaceholder}
-            className="flex-1 h-11 px-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm focus:outline-none focus:border-sky-400"
+            className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/10 border border-white/20 text-white placeholder-white/40 text-sm focus:outline-none focus:border-sky-400"
           />
           <button
             type="submit"
-            disabled={!connected}
-            className="min-h-[44px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 text-slate-950 font-bold text-sm flex items-center gap-1.5 whitespace-nowrap"
+            disabled={!friendName.trim()}
+            className="min-h-[40px] px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 disabled:text-white/35 text-slate-950 font-bold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4" />
             <span>{t.invite}</span>
           </button>
         </form>
 
+        {/* Direct Join by Friend Code */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (joinCode.trim()) {
+              onJoinByCode(joinCode.trim());
+              setJoinCode('');
+            }
+          }}
+          className="flex gap-2 mb-3"
+        >
+          <input
+            type="text"
+            dir="ltr"
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+            placeholder={t.joinCodePlaceholder}
+            maxLength={8}
+            className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white/5 border border-white/15 text-amber-200 placeholder-white/40 text-sm font-mono tracking-wider focus:outline-none focus:border-amber-400"
+          />
+          <button
+            type="submit"
+            disabled={!joinCode.trim()}
+            className="min-h-[40px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-white/10 disabled:text-white/35 text-slate-950 font-bold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>{t.joinBtn}</span>
+          </button>
+        </form>
+
+        {/* Optional Server URL for standalone APK / custom host */}
+        {(!connected || showServerBox) && (
+          <div className="mb-3 p-2.5 rounded-xl bg-white/5 border border-white/10">
+            <button
+              type="button"
+              onClick={() => setShowServerBox((v) => !v)}
+              className="w-full text-start text-[11px] font-bold text-sky-300/90 flex items-center justify-between"
+            >
+              <span>{t.serverUrlLabel}</span>
+              <span>{showServerBox ? '−' : '+'}</span>
+            </button>
+            {showServerBox && (
+              <div className="flex gap-1.5 mt-2">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={serverDraft}
+                  onChange={(e) => setServerDraft(e.target.value)}
+                  placeholder={t.serverUrlPlaceholder}
+                  className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-slate-950/70 border border-white/15 text-white text-xs focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => onSaveServerUrl(serverDraft)}
+                  className="h-9 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                >
+                  {t.connectServer}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {statusMsg && (
-          <div className="mb-3 px-3 py-2 rounded-lg bg-sky-900/50 border border-sky-400/30 text-xs font-bold text-sky-100">
+          <div
+            className={`mb-3 px-3 py-2 rounded-lg border text-xs font-bold ${
+              statusOk
+                ? 'bg-emerald-950/65 border-emerald-400/45 text-emerald-100'
+                : 'bg-rose-950/65 border-rose-400/45 text-rose-100'
+            }`}
+          >
             {statusMsg}
           </div>
         )}
@@ -525,19 +725,29 @@ export function FriendsModal({
           {t.onlineNow} ({others.length})
         </div>
 
-        <div className="max-h-52 overflow-y-auto flex flex-col gap-2">
+        <div className="max-h-48 overflow-y-auto flex flex-col gap-2">
           {others.length === 0 ? (
-            <div className="text-center py-6 text-xs text-white/50 border border-dashed border-white/15 rounded-xl">
+            <div className="text-center py-5 px-3 text-xs text-white/50 border border-dashed border-white/15 rounded-xl">
               {t.noOthersOnline}
             </div>
           ) : (
             others.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/10"
+                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/5 border border-white/10"
               >
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-white truncate">{p.name}</div>
+                  <div className="text-sm font-bold text-white truncate flex items-center gap-2">
+                    <span className="truncate">{p.name}</span>
+                    {p.code && (
+                      <span
+                        dir="ltr"
+                        className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-amber-300"
+                      >
+                        {p.code}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-white/55">
                     {p.gender === 'female' ? t.adventurerF : t.adventurerM}{' '}
                     {p.roomId === roomId ? `· ${t.inRoomWithYou}` : ''}
@@ -546,8 +756,8 @@ export function FriendsModal({
                 {p.roomId !== roomId && (
                   <button
                     type="button"
-                    onClick={() => onInviteByName(p.name)}
-                    className="min-h-[38px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+                    onClick={() => onInviteById(p.id)}
+                    className="shrink-0 min-h-[36px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
                   >
                     {t.invite}
                   </button>
@@ -559,6 +769,22 @@ export function FriendsModal({
       </div>
     </div>
   );
+}
+
+function fallbackCopy(text: string): void {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch {
+    // Ignore clipboard fallback failures
+  }
 }
 
 export function LeaderboardModal({
@@ -632,13 +858,16 @@ export function LevelCompleteModal({
   hud,
   onNext,
   onOpenShop,
+  onContinueExplore,
 }: {
   language: Language;
   hud: HudSnapshot;
   onNext: () => void;
   onOpenShop: () => void;
+  onContinueExplore?: () => void;
 }) {
   const t = UI_TEXT[language];
+  const hasIslandsLeft = hud.boatUnlocked && hud.islandsCaptured < hud.islandsTotal;
   return (
     <div className="fixed inset-0 z-40 bg-slate-950/70 flex items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl border border-amber-400/50 bg-[rgba(12,24,40,0.96)] p-6 text-center shadow-2xl">
@@ -660,6 +889,18 @@ export function LevelCompleteModal({
         </div>
 
         <div className="flex flex-col gap-2.5">
+          {hasIslandsLeft && onContinueExplore && (
+            <button
+              type="button"
+              onClick={onContinueExplore}
+              className="min-h-[48px] rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display font-extrabold text-base flex items-center justify-center gap-2 transition-colors"
+            >
+              <Ship className="w-5 h-5" />
+              <span>
+                {t.sailToIslands} ({hud.islandsCaptured}/{hud.islandsTotal})
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onNext}

@@ -57,11 +57,11 @@ export function MobileJoystick({ onMove }: MobileJoystickProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className="relative w-28 h-28 rounded-full border-2 border-white/25 bg-[rgba(12,24,40,0.52)] touch-none flex items-center justify-center pointer-events-auto"
+      className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2 border-white/25 bg-[rgba(12,24,40,0.52)] touch-none flex items-center justify-center pointer-events-auto"
       aria-label="التحكم بالحركة"
     >
       {/* Subtle cross ticks */}
-      <div className="w-20 h-20 rounded-full border border-white/10 pointer-events-none" />
+      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border border-white/10 pointer-events-none" />
       <div
         className="absolute w-12 h-12 rounded-full bg-[rgba(226,238,249,0.88)] border-2 border-amber-400/70 shadow-lg pointer-events-none"
         style={{

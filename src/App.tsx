@@ -13,8 +13,10 @@ import {
   Pause,
   Pickaxe,
   Shield,
+  Ship,
   ShoppingBag,
   SkipForward,
+  SlidersHorizontal,
   Snowflake,
   Sword,
   Swords,
@@ -41,11 +43,12 @@ import { audio } from './game/audio';
 import { ArcticSurvivalEngine } from './game/engine';
 import {
   applyDocumentLanguage,
+  formatInviteFeedback,
   MUSIC_TRACK_LABELS_BY_LANG,
   TOOL_LABELS_BY_LANG,
   UI_TEXT,
 } from './game/i18n';
-import { MultiplayerClient } from './game/multiplayer';
+import { getSavedServerUrl, MultiplayerClient } from './game/multiplayer';
 import { loadProgress, saveProgress, updateLeaderboard } from './game/storage';
 import { warmUpTTS } from './game/tts';
 import {
@@ -89,6 +92,7 @@ export default function App() {
   const [showShop, setShowShop] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
+  const [showControlsMenu, setShowControlsMenu] = useState(false);
 
   const t = UI_TEXT[language];
   const isAr = language === 'ar';
@@ -100,19 +104,24 @@ export default function App() {
   // Multiplayer state
   const [mpConnected, setMpConnected] = useState(false);
   const [mpSelfId, setMpSelfId] = useState('');
+  const [mpSelfCode, setMpSelfCode] = useState('');
   const [mpRoomId, setMpRoomId] = useState('');
   const [onlinePlayers, setOnlinePlayers] = useState<OnlinePlayerInfo[]>([]);
   const [inviteStatus, setInviteStatus] = useState<string | null>(null);
+  const [inviteStatusOk, setInviteStatusOk] = useState(true);
   const [incomingInvite, setIncomingInvite] = useState<FriendInvite | null>(null);
+  const [savedServerUrl, setSavedServerUrl] = useState(() => getSavedServerUrl());
 
   const draftNameRef = useRef(draftName);
   const draftGenderRef = useRef(draftGender);
   const draftAppearanceRef = useRef(draftAppearance);
+  const languageRef = useRef(language);
   useEffect(() => {
     draftNameRef.current = draftName;
     draftGenderRef.current = draftGender;
     draftAppearanceRef.current = draftAppearance;
-  }, [draftName, draftGender, draftAppearance]);
+    languageRef.current = language;
+  }, [draftName, draftGender, draftAppearance, language]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -121,9 +130,10 @@ export default function App() {
     const initial = loadProgress();
 
     const mp = new MultiplayerClient({
-      onStatus: (connected, selfId, roomId) => {
+      onStatus: (connected, selfId, selfCode, roomId) => {
         setMpConnected(connected);
         setMpSelfId(selfId);
+        setMpSelfCode(selfCode);
         setMpRoomId(roomId);
       },
       onOnlineList: (players) => {
@@ -133,9 +143,17 @@ export default function App() {
         setIncomingInvite(invite);
         audio.playInvitePing();
       },
-      onInviteResult: (_ok, message) => {
-        setInviteStatus(message);
-        window.setTimeout(() => setInviteStatus(null), 4000);
+      onInviteResult: (feedback) => {
+        setInviteStatusOk(feedback.ok);
+        setInviteStatus(
+          formatInviteFeedback(
+            languageRef.current,
+            feedback.code,
+            feedback.targetName,
+            feedback.message
+          )
+        );
+        window.setTimeout(() => setInviteStatus(null), 5000);
       },
       onRoomPeers: (peers) => {
         engineRef.current?.setRemotePeers(peers);
@@ -159,10 +177,18 @@ export default function App() {
         ownedTools: initial.ownedTools,
         ownedOutfits: initial.ownedOutfits,
         activeOutfit: initial.activeOutfit,
+        boatOwned: Boolean(initial.boatOwned),
       },
       {
         onHud: (snapshot) => {
           setHud(snapshot);
+        },
+        onBoatPurchased: () => {
+          setProgress((prev) => {
+            const next: PersistedProgress = { ...prev, boatOwned: true };
+            saveProgress(next);
+            return next;
+          });
         },
         onPersist: (score, coins, level, totalCaptured, ownedTools, ownedOutfits, activeOutfit) => {
           setProgress((prev) =>
@@ -282,9 +308,18 @@ export default function App() {
     if (!incomingInvite) return;
     mpRef.current?.acceptInvite(incomingInvite.roomId);
     setIncomingInvite(null);
+    setShowFriends(false);
+    setShowLangGate(false);
+    setShowIntro(false);
     if (hud?.phase === 'title') {
       engineRef.current?.startNewGame(draftName.trim() || t.defaultName, draftGender, draftAppearance);
     }
+  };
+
+  const handleDeclineInvite = () => {
+    if (!incomingInvite) return;
+    mpRef.current?.declineInvite(incomingInvite.fromId, incomingInvite.roomId);
+    setIncomingInvite(null);
   };
 
   const nextStageSpec =
@@ -335,11 +370,18 @@ export default function App() {
         </>
       )}
 
-      {/* Live Incoming Friend Invite Banner */}
+      {/* Live Incoming Friend Invite Banner (above intro & overlays) */}
       {incomingInvite && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-sm rounded-2xl border border-sky-400 bg-[rgba(10,28,46,0.96)] p-3.5 shadow-2xl flex items-center justify-between gap-3">
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[92vw] max-w-sm rounded-2xl border border-sky-400 bg-[rgba(10,28,46,0.97)] p-3.5 shadow-2xl flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs font-bold text-sky-300">{t.onlineInviteTitle}</div>
+            <div className="text-[11px] font-bold text-sky-300 flex items-center gap-1.5">
+              <span>{t.onlineInviteTitle}</span>
+              {incomingInvite.fromCode && (
+                <span dir="ltr" className="font-mono text-amber-300">
+                  #{incomingInvite.fromCode}
+                </span>
+              )}
+            </div>
             <div className="text-sm font-extrabold text-white truncate">
               {incomingInvite.fromName} {t.invitingYou}
             </div>
@@ -354,7 +396,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setIncomingInvite(null)}
+              onClick={handleDeclineInvite}
               className="min-h-[38px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
             >
               {t.decline}
@@ -468,147 +510,169 @@ export default function App() {
             </div>
           ))}
 
-          {/* Top Perimeter HUD */}
-          <div className="flex items-start justify-between gap-2 p-2.5 sm:p-4 pt-safe px-safe">
-            {/* Right cluster (RTL start): Vitals + Points/Coins + Wall HP */}
-            <div className="flex flex-col gap-1.5 min-w-[162px] sm:min-w-[215px]">
-              <div className="rounded-xl border border-white/20 bg-[rgba(10,22,36,0.82)] p-2 shadow-lg">
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-bold text-white truncate max-w-[100px]">{hud.playerName}</span>
-                  <span className="text-amber-300 font-bold tabular-nums">
+          {/* Slim Edge-Anchored Top Perimeter HUD */}
+          <div className="fixed top-0 left-0 right-0 flex flex-col gap-1.5 px-2 sm:px-3 pt-1.5 sm:pt-2.5 pt-safe px-safe pointer-events-none">
+            <div className="flex items-start justify-between gap-2">
+              {/* Start corner: Compact Vitals + Level + Score/Coins */}
+              <div className="rounded-xl border border-white/18 bg-[rgba(10,22,36,0.78)] px-2 py-1.5 shadow-md w-[150px] sm:w-[196px] shrink-0">
+                <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] mb-1 leading-none">
+                  <span className="font-bold text-white truncate">{hud.playerName}</span>
+                  <span className="text-amber-300 font-bold tabular-nums shrink-0">
                     {t.levelPrefix}
                     {hud.level}
                   </span>
                 </div>
 
-                {/* Health Bar */}
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Heart className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                  <div className="flex-1 h-2.5 rounded-full bg-slate-900 overflow-hidden border border-white/15">
+                <div className="flex items-center gap-1 mb-1">
+                  <Heart className="w-3 h-3 text-rose-400 shrink-0" />
+                  <div className="flex-1 h-2 rounded-full bg-slate-900 overflow-hidden border border-white/15">
                     <div className="h-full bg-rose-500 transition-all duration-150" style={{ width: `${hpPct}%` }} />
                   </div>
-                  <span className="text-[11px] font-bold tabular-nums text-white w-7 text-left">{hud.hp}</span>
+                  <span className="text-[10px] font-bold tabular-nums text-white w-6 text-end">{hud.hp}</span>
                 </div>
 
-                {/* Warmth Bar */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {hud.inWarmZone ? (
-                    <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <Flame className="w-3 h-3 text-amber-400 shrink-0" />
                   ) : (
-                    <Snowflake className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <Snowflake className="w-3 h-3 text-sky-400 shrink-0" />
                   )}
-                  <div className="flex-1 h-2 rounded-full bg-slate-900 overflow-hidden border border-white/15">
+                  <div className="flex-1 h-1.5 rounded-full bg-slate-900 overflow-hidden border border-white/15">
                     <div
                       className={`h-full transition-all duration-150 ${hud.inWarmZone ? 'bg-amber-400' : 'bg-sky-400'}`}
                       style={{ width: `${warmPct}%` }}
                     />
                   </div>
-                  <span className="text-[11px] font-bold tabular-nums text-sky-100 w-7 text-left">{hud.warmth}</span>
+                  <span className="text-[10px] font-bold tabular-nums text-sky-100 w-6 text-end">{hud.warmth}</span>
                 </div>
 
-                {/* Destructible Wall HP Bar when built */}
                 {hud.wallBuilt && (
-                  <div className="flex items-center gap-1.5 mt-1">
-                    <BrickWall className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <div className="flex-1 h-1.5 rounded-full bg-slate-900 overflow-hidden border border-white/15">
+                  <div className="flex items-center gap-1 mt-1">
+                    <BrickWall className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                    <div className="flex-1 h-1 rounded-full bg-slate-900 overflow-hidden border border-white/15">
                       <div
                         className="h-full bg-amber-500 transition-all duration-150"
                         style={{ width: `${Math.max(0, (hud.wallHp / hud.wallMaxHp) * 100)}%` }}
                       />
                     </div>
-                    <span className="text-[10px] font-bold tabular-nums text-amber-200 w-7 text-left">
-                      {hud.wallHp}
-                    </span>
+                    <span className="text-[9px] font-bold tabular-nums text-amber-200 w-6 text-end">{hud.wallHp}</span>
                   </div>
                 )}
-              </div>
 
-              <div className="flex items-center gap-2 rounded-lg border border-white/15 bg-[rgba(10,22,36,0.78)] px-2.5 py-1 text-xs font-bold tabular-nums">
-                <span className="flex items-center gap-1 text-emerald-300">
-                  <Trophy className="w-3.5 h-3.5" />
-                  {hud.score}
-                </span>
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <span className="flex items-center gap-1 text-amber-300">
-                  <Coins className="w-3.5 h-3.5" />
-                  {hud.coins}
-                </span>
-              </div>
-            </div>
-
-            {/* Center compact objectives */}
-            <div className="hidden sm:flex flex-col items-center gap-1">
-              <div className="rounded-xl border border-white/15 bg-[rgba(10,22,36,0.78)] px-3.5 py-1.5 flex items-center gap-3 text-xs font-bold tabular-nums text-white shadow">
-                <span className={hud.shelterStage >= hud.targetShelterStage ? 'text-emerald-400' : ''}>
-                  {t.shelter} {hud.shelterStage}/{hud.targetShelterStage}
-                </span>
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <span className={hud.kills >= hud.targetKills ? 'text-emerald-400' : ''}>
-                  {t.threats} {hud.kills}/{hud.targetKills}
-                </span>
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <span className={hud.captured >= hud.targetCaptures ? 'text-emerald-400' : ''}>
-                  {t.control} {hud.captured}/{hud.targetCaptures}
-                </span>
-              </div>
-              {hud.isBlizzard && (
-                <div className="px-3 py-1 rounded-lg bg-sky-900/90 border border-sky-300/60 text-xs font-bold text-sky-100 flex items-center gap-1.5">
-                  <Snowflake className="w-3.5 h-3.5" />
-                  <span>
-                    {t.blizzard} ({hud.stormCountdown}
-                    {t.secUnit})
+                <div className="flex items-center justify-between gap-2 mt-1 pt-1 border-t border-white/10 text-[10px] font-bold tabular-nums leading-none">
+                  <span className="flex items-center gap-1 text-emerald-300">
+                    <Trophy className="w-3 h-3" />
+                    {hud.score}
+                  </span>
+                  <span className="flex items-center gap-1 text-amber-300">
+                    <Coins className="w-3 h-3" />
+                    {hud.coins}
                   </span>
                 </div>
-              )}
+              </div>
+
+              {/* Center top edge: Slim single-line objectives */}
+              <div className="hidden md:flex flex-col items-center gap-1 min-w-0">
+                <div className="rounded-xl border border-white/15 bg-[rgba(10,22,36,0.74)] px-3 py-1 flex items-center gap-2.5 text-[11px] font-bold tabular-nums text-white shadow whitespace-nowrap">
+                  <span className={hud.shelterStage >= hud.targetShelterStage ? 'text-emerald-400' : ''}>
+                    {t.shelter} {hud.shelterStage}/{hud.targetShelterStage}
+                  </span>
+                  <span aria-hidden="true" className="text-white/30">·</span>
+                  <span className={hud.kills >= hud.targetKills ? 'text-emerald-400' : ''}>
+                    {t.threats} {hud.kills}/{hud.targetKills}
+                  </span>
+                  <span aria-hidden="true" className="text-white/30">·</span>
+                  <span className={hud.captured >= hud.targetCaptures ? 'text-emerald-400' : ''}>
+                    {t.control} {hud.captured}/{hud.targetCaptures}
+                  </span>
+                  {hud.boatUnlocked && (
+                    <>
+                      <span aria-hidden="true" className="text-white/30">·</span>
+                      <span className={hud.islandsCaptured >= hud.islandsTotal ? 'text-emerald-400' : 'text-cyan-300'}>
+                        {t.islandsLabel} {hud.islandsCaptured}/{hud.islandsTotal}
+                      </span>
+                    </>
+                  )}
+                  {hud.isBlizzard && (
+                    <>
+                      <span aria-hidden="true" className="text-white/30">·</span>
+                      <span className="text-sky-200 flex items-center gap-1">
+                        <Snowflake className="w-3 h-3 text-sky-300" />
+                        {hud.stormCountdown}
+                        {t.secUnit}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* End corner: Single compact top row of quick icons + snug Minimap */}
+              <div className="flex items-start gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => setShowShop(true)}
+                    aria-label={t.shopTitle}
+                    className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/55 text-amber-300 flex items-center justify-center shadow"
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFriends(true)}
+                    aria-label={t.friendsTitle}
+                    className="relative h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-sky-400/50 text-sky-300 flex items-center justify-center shadow"
+                  >
+                    <Users className="w-4 h-4" />
+                    {onlinePlayers.filter((p) => p.id !== mpSelfId).length > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                        {onlinePlayers.filter((p) => p.id !== mpSelfId).length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowControlsMenu((v) => !v)}
+                    aria-label={t.moreControls}
+                    className={`h-9 w-9 sm:h-10 sm:w-10 rounded-xl border flex items-center justify-center shadow transition-colors ${
+                      showControlsMenu
+                        ? 'bg-amber-500 border-amber-200 text-slate-950'
+                        : 'bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border-white/25 text-white'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.togglePause()}
+                    aria-label={t.pauseTitle}
+                    className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-white/20 text-white flex items-center justify-center shadow"
+                  >
+                    <Pause className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <Minimap
+                  playerX={hud.playerX}
+                  playerZ={hud.playerZ}
+                  playerRotY={hud.playerRotY}
+                  entities={hud.minimapEntities}
+                  size={68}
+                />
+              </div>
             </div>
 
-            {/* Left cluster (RTL end): Minimap + Controls */}
-            <div className="flex items-start gap-2">
-              <div className="grid grid-cols-2 gap-1.5 pointer-events-auto">
-                <button
-                  type="button"
-                  onClick={() => setShowShop(true)}
-                  aria-label={t.shopTitle}
-                  className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/60 text-amber-300 flex items-center justify-center shadow"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowFriends(true)}
-                  aria-label={t.friendsTitle}
-                  className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-sky-400/50 text-sky-300 flex items-center justify-center shadow"
-                >
-                  <Users className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.toggleMusicMute()}
-                  aria-label={hud.musicMuted ? t.musicOn : t.musicOff}
-                  className={`min-h-[40px] min-w-[40px] rounded-xl border flex items-center justify-center shadow ${
-                    hud.musicMuted
-                      ? 'bg-[rgba(10,22,36,0.72)] border-white/15 text-white/40'
-                      : 'bg-[rgba(10,22,36,0.84)] border-amber-400/40 text-amber-300'
-                  }`}
-                >
-                  <Music className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.togglePause()}
-                  aria-label={t.pauseTitle}
-                  className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-white/20 text-white flex items-center justify-center shadow"
-                >
-                  <Pause className="w-4 h-4" />
-                </button>
+            {/* Expandable slim secondary controls strip tucked flush along top edge */}
+            {showControlsMenu && (
+              <div className="self-end flex flex-wrap items-center justify-end gap-1.5 rounded-xl border border-white/20 bg-[rgba(10,22,36,0.92)] p-1.5 shadow-xl pointer-events-auto max-w-[96vw]">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleSoldierOrder()}
                   aria-label={t.soldiersDefend}
-                  className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
+                  className={`h-8 px-2.5 rounded-lg border flex items-center gap-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
                     hud.soldierOrder === 'assault'
                       ? 'bg-rose-600 border-rose-200 text-white'
-                      : 'bg-[rgba(10,22,36,0.84)] border-emerald-400/50 text-emerald-300 hover:bg-[rgba(18,36,58,0.94)]'
+                      : 'bg-white/5 border-emerald-400/50 text-emerald-300'
                   }`}
                 >
                   {hud.soldierOrder === 'assault' ? (
@@ -620,21 +684,12 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.cycleMusicTrack()}
-                  aria-label="Music Track"
-                  className="col-span-2 min-h-[34px] rounded-lg bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/40 text-amber-200 flex items-center justify-center gap-1 text-[11px] font-bold"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                  <span>{MUSIC_TRACK_LABELS_BY_LANG[language][hud.musicTrack]}</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => engineRef.current?.toggleCameraMode()}
                   aria-label="Camera"
-                  className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
+                  className={`h-8 px-2.5 rounded-lg border flex items-center gap-1 text-[11px] font-bold transition-colors whitespace-nowrap ${
                     hud.cameraMode === 'first'
                       ? 'bg-sky-500 border-sky-200 text-slate-950'
-                      : 'bg-[rgba(10,22,36,0.84)] border-sky-400/50 text-sky-200 hover:bg-[rgba(18,36,58,0.94)]'
+                      : 'bg-white/5 border-sky-400/45 text-sky-200'
                   }`}
                 >
                   <Eye className="w-3.5 h-3.5" />
@@ -642,26 +697,39 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => engineRef.current?.toggleMusicMute()}
+                  aria-label={hud.musicMuted ? t.musicOn : t.musicOff}
+                  className={`h-8 px-2.5 rounded-lg border flex items-center gap-1 text-[11px] font-bold whitespace-nowrap ${
+                    hud.musicMuted
+                      ? 'bg-white/5 border-white/15 text-white/45'
+                      : 'bg-white/5 border-amber-400/45 text-amber-300'
+                  }`}
+                >
+                  <Music className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.cycleMusicTrack()}
+                  aria-label="Music Track"
+                  className="h-8 px-2.5 rounded-lg bg-white/5 border border-amber-400/40 text-amber-200 flex items-center gap-1 text-[11px] font-bold whitespace-nowrap"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>{MUSIC_TRACK_LABELS_BY_LANG[language][hud.musicTrack]}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => engineRef.current?.toggleMute()}
                   aria-label={hud.muted ? t.unmute : t.mute}
-                  className="col-span-2 min-h-[34px] rounded-lg bg-[rgba(10,22,36,0.78)] border border-white/15 text-white/90 flex items-center justify-center gap-1 text-[11px] font-bold"
+                  className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/20 text-white/90 flex items-center gap-1 text-[11px] font-bold whitespace-nowrap"
                 >
                   {hud.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                   <span>{hud.muted ? t.mutedShort : t.soundShort}</span>
                 </button>
               </div>
-              <Minimap
-                playerX={hud.playerX}
-                playerZ={hud.playerZ}
-                playerRotY={hud.playerRotY}
-                entities={hud.minimapEntities}
-              />
-            </div>
-          </div>
+            )}
 
-          {/* Mobile compact objective bar */}
-          <div className="sm:hidden flex flex-col items-center gap-1 px-3">
-            <div className="rounded-lg border border-white/15 bg-[rgba(10,22,36,0.78)] px-3 py-1 flex items-center gap-2.5 text-[11px] font-bold tabular-nums text-white">
+            {/* Mobile slim single-line objectives tucked right under top bar */}
+            <div className="md:hidden self-center rounded-lg border border-white/15 bg-[rgba(10,22,36,0.72)] px-2.5 py-0.5 flex items-center gap-2 text-[10px] font-bold tabular-nums text-white whitespace-nowrap">
               <span className={hud.shelterStage >= hud.targetShelterStage ? 'text-emerald-400' : ''}>
                 {t.shelter} {hud.shelterStage}/{hud.targetShelterStage}
               </span>
@@ -673,146 +741,96 @@ export default function App() {
               <span className={hud.captured >= hud.targetCaptures ? 'text-emerald-400' : ''}>
                 {t.control} {hud.captured}/{hud.targetCaptures}
               </span>
+              {hud.boatUnlocked && (
+                <>
+                  <span className="text-white/30">·</span>
+                  <span className={hud.islandsCaptured >= hud.islandsTotal ? 'text-emerald-400' : 'text-cyan-300'}>
+                    {t.islandsLabel} {hud.islandsCaptured}/{hud.islandsTotal}
+                  </span>
+                </>
+              )}
+              {hud.isBlizzard && (
+                <>
+                  <span className="text-white/30">·</span>
+                  <span className="text-sky-200 flex items-center gap-0.5">
+                    <Snowflake className="w-2.5 h-2.5 text-sky-300" />
+                    {hud.stormCountdown}
+                    {t.secUnit}
+                  </span>
+                </>
+              )}
             </div>
-            {hud.isBlizzard && (
-              <div className="px-2.5 py-0.5 rounded-md bg-sky-900/90 border border-sky-300/60 text-[11px] font-bold text-sky-100">
-                {t.blizzard} ({hud.stormCountdown}
-                {t.secUnit})
-              </div>
-            )}
           </div>
 
-          {/* Toast */}
+          {/* Toast tucked right beneath top edge so center view stays wide open */}
           {hud.toastText && (
-            <div className="fixed top-[120px] left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 py-1.5 rounded-xl bg-[rgba(10,22,36,0.92)] border border-amber-400/50 text-xs sm:text-sm font-bold text-amber-100 shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+            <div className="fixed top-[98px] md:top-[64px] left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3.5 py-1 rounded-xl bg-[rgba(10,22,36,0.9)] border border-amber-400/50 text-xs font-bold text-amber-100 shadow-lg whitespace-nowrap max-w-[90vw] truncate">
               {hud.toastText}
             </div>
           )}
 
-          {/* Bottom Thumb Zone Controls */}
+          {/* Slim Edge-Anchored Bottom Controls Dock */}
           <div
             dir="ltr"
-            className="fixed bottom-0 left-0 right-0 flex items-end justify-between gap-2 p-3 sm:p-5 pb-safe px-safe pointer-events-none"
+            className="fixed bottom-0 left-0 right-0 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-1.5 sm:gap-2 px-2 sm:px-4 pb-2 sm:pb-3 pb-safe px-safe pointer-events-none"
           >
-            <MobileJoystick onMove={(dx, dy) => engineRef.current?.setJoystick(dx, dy)} />
-
-            {/* Desktop Resources + Tool Switcher */}
-            <div
-              dir={isAr ? 'rtl' : 'ltr'}
-              className="hidden md:flex flex-col items-center gap-1.5 pointer-events-auto"
-            >
-              <div className="flex items-center gap-3 rounded-lg bg-[rgba(10,22,36,0.82)] border border-white/15 px-3 py-1 text-xs font-bold tabular-nums text-white">
-                <span className="text-amber-200">
-                  {t.wood}: {hud.resources.wood}
-                </span>
-                <span className="text-white/30">·</span>
-                <span className="text-slate-200">
-                  {t.stone}: {hud.resources.stone}
-                </span>
-                <span className="text-white/30">·</span>
-                <span className="text-orange-200">
-                  {t.fur}: {hud.resources.fur}
-                </span>
-                <span className="text-white/30">·</span>
-                <span className="text-emerald-300">
-                  {t.yourSoldiers}: {hud.soldiersCount}
-                </span>
-                <span className="text-rose-300">
-                  {t.enemySoldiers}: {hud.enemySoldiersAlive}
-                </span>
-                <span className="text-amber-300">
-                  {t.turrets}: {hud.turretsCount}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[54vw] overflow-x-auto">
-                {visibleToolButtons.map((tb) => {
-                  const Icon = tb.icon;
-                  const active = hud.activeTool === tb.id;
-                  return (
-                    <button
-                      key={tb.id}
-                      type="button"
-                      onClick={() => engineRef.current?.setTool(tb.id)}
-                      className={`min-h-[42px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-white/5 text-white/80 hover:bg-white/15'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                      <span>{TOOL_LABELS_BY_LANG[language][tb.id]}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Bottom-right Actions */}
-            <div dir={isAr ? 'rtl' : 'ltr'} className="flex flex-col items-end gap-2 pointer-events-auto">
-              <div className="md:hidden flex items-center gap-2 rounded-lg bg-[rgba(10,22,36,0.82)] border border-white/15 px-2.5 py-1 text-[11px] font-bold tabular-nums text-white">
-                <span className="text-amber-200">
-                  {t.wood} {hud.resources.wood}
-                </span>
-                <span className="text-slate-200">
-                  {t.stone} {hud.resources.stone}
-                </span>
-                <span className="text-orange-200">
-                  {t.fur} {hud.resources.fur}
-                </span>
-                <span className="text-rose-300">
-                  {t.enemyShort} {hud.enemySoldiersAlive}
-                </span>
+            {/* Mobile-only top thumb row (Joystick left + Actions right); becomes side columns on sm+ */}
+            <div className="flex items-end justify-between w-full sm:contents">
+              {/* Bottom-left: Joystick */}
+              <div className="sm:order-1">
+                <MobileJoystick onMove={(dx, dy) => engineRef.current?.setJoystick(dx, dy)} />
               </div>
 
-              <div className="md:hidden flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[58vw] overflow-x-auto">
-                {visibleToolButtons.map((tb) => {
-                  const Icon = tb.icon;
-                  const active = hud.activeTool === tb.id;
-                  const lbl = TOOL_LABELS_BY_LANG[language][tb.id];
-                  return (
-                    <button
-                      key={tb.id}
-                      type="button"
-                      onClick={() => engineRef.current?.setTool(tb.id)}
-                      aria-label={lbl}
-                      className={`shrink-0 min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center transition-colors ${
-                        active ? 'bg-amber-500 text-slate-950' : 'text-white/75'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2">
+              {/* Bottom-right: Tight horizontal action row */}
+              <div
+                dir={isAr ? 'rtl' : 'ltr'}
+                className="sm:order-3 flex items-end gap-1.5 sm:gap-2 pointer-events-auto shrink-0"
+              >
                 <button
                   type="button"
                   onClick={() => engineRef.current?.eatRation()}
                   aria-label={t.upgRation}
-                  className="relative w-12 h-12 rounded-full bg-[rgba(10,36,28,0.88)] border-2 border-emerald-400/70 text-emerald-300 flex items-center justify-center shadow-lg active:scale-95 transition-transform"
+                  className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[rgba(10,36,28,0.86)] border-2 border-emerald-400/70 text-emerald-300 flex items-center justify-center shadow-lg active:scale-95 transition-transform"
                 >
-                  <Utensils className="w-5 h-5" />
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                  <Utensils className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-0.5 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center tabular-nums">
                     {hud.resources.rations}
                   </span>
                 </button>
+
+                {(hud.nearBoat || hud.inBoat) && (
+                  <button
+                    type="button"
+                    disabled={hud.inBoat && !hud.canDisembark}
+                    onClick={() => engineRef.current?.toggleBoat()}
+                    aria-label={hud.inBoat ? t.disembarkBoat : t.boardBoat}
+                    className={`h-11 sm:h-12 px-2.5 sm:px-3.5 rounded-2xl border-2 font-display font-extrabold text-[11px] sm:text-xs flex flex-col items-center justify-center shadow-lg active:scale-95 transition-all ${
+                      hud.inBoat && !hud.canDisembark
+                        ? 'bg-slate-800/70 border-white/20 text-white/45 cursor-not-allowed'
+                        : 'bg-cyan-400 border-cyan-100 text-slate-950'
+                    }`}
+                  >
+                    <Ship className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span className="leading-none mt-0.5 whitespace-nowrap">
+                      {hud.inBoat ? t.disembarkBoat : t.boardBoat}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerBuildOrInteract()}
                   aria-label={t.build}
-                  className={`h-14 px-3.5 rounded-2xl border-2 font-display font-extrabold text-xs flex flex-col items-center justify-center shadow-lg active:scale-95 transition-all ${
+                  className={`h-11 sm:h-12 px-2.5 sm:px-3.5 rounded-2xl border-2 font-display font-extrabold text-[11px] sm:text-xs flex flex-col items-center justify-center shadow-lg active:scale-95 transition-all ${
                     canBuildNow
                       ? 'bg-amber-500 border-amber-200 text-slate-950'
-                      : 'bg-[rgba(12,24,40,0.88)] border-white/25 text-white/85'
+                      : 'bg-[rgba(12,24,40,0.84)] border-white/25 text-white/85'
                   }`}
                 >
-                  <Home className="w-4 h-4 mb-0.5" />
-                  <span>{nextStageSpec ? t.build : t.shelterShort}</span>
+                  <Home className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span className="leading-none mt-0.5">{nextStageSpec ? t.build : t.shelterShort}</span>
                 </button>
 
-                {/* Primary Hold-to-Fire / Attack / Gather button */}
                 <button
                   type="button"
                   onPointerDown={() => engineRef.current?.setActionHeld(true)}
@@ -820,13 +838,13 @@ export default function App() {
                   onPointerLeave={() => engineRef.current?.setActionHeld(false)}
                   onPointerCancel={() => engineRef.current?.setActionHeld(false)}
                   aria-label={t.fire}
-                  className={`w-16 h-16 rounded-full border-2 text-white font-display font-extrabold text-xs flex flex-col items-center justify-center shadow-xl active:scale-95 transition-transform touch-none ${
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 text-white font-display font-extrabold text-xs flex flex-col items-center justify-center shadow-xl active:scale-95 transition-transform touch-none ${
                     activeIsGun
                       ? 'bg-amber-600 hover:bg-amber-500 border-amber-200'
                       : 'bg-rose-600 hover:bg-rose-500 border-rose-200/80'
                   }`}
                 >
-                  {activeIsGun ? <Crosshair className="w-6 h-6" /> : <Sword className="w-6 h-6" />}
+                  {activeIsGun ? <Crosshair className="w-5 h-5 sm:w-6 sm:h-6" /> : <Sword className="w-5 h-5 sm:w-6 sm:h-6" />}
                   <span className="text-[10px] leading-tight">
                     {activeIsGun
                       ? t.fire
@@ -837,6 +855,58 @@ export default function App() {
                       : t.attack}
                   </span>
                 </button>
+              </div>
+            </div>
+
+            {/* Bottom-center: Full-width compact Resources + Tool Switcher flush to bottom edge */}
+            <div
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="sm:order-2 flex flex-col items-center gap-1 pointer-events-auto w-full sm:w-auto sm:flex-1 min-w-0 sm:max-w-[56vw] sm:mx-auto"
+            >
+              <div className="flex items-center gap-2 sm:gap-2.5 rounded-lg bg-[rgba(10,22,36,0.78)] border border-white/15 px-2.5 sm:px-3 py-0.5 text-[10px] sm:text-xs font-bold tabular-nums text-white max-w-full overflow-x-auto whitespace-nowrap">
+                <span className="text-amber-200">
+                  {t.wood}:{hud.resources.wood}
+                </span>
+                <span className="text-slate-200">
+                  {t.stone}:{hud.resources.stone}
+                </span>
+                <span className="text-orange-200">
+                  {t.fur}:{hud.resources.fur}
+                </span>
+                <span className="text-white/25">|</span>
+                <span className="text-emerald-300">
+                  {t.yourSoldiers}:{hud.soldiersCount}
+                </span>
+                <span className="text-rose-300">
+                  {t.enemyShort}:{hud.enemySoldiersAlive}
+                </span>
+                <span className="hidden sm:inline text-amber-300">
+                  {t.turrets}:{hud.turretsCount}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.84)] border border-white/18 max-w-full overflow-x-auto">
+                {visibleToolButtons.map((tb) => {
+                  const Icon = tb.icon;
+                  const active = hud.activeTool === tb.id;
+                  const lbl = TOOL_LABELS_BY_LANG[language][tb.id];
+                  return (
+                    <button
+                      key={tb.id}
+                      type="button"
+                      onClick={() => engineRef.current?.setTool(tb.id)}
+                      aria-label={lbl}
+                      className={`shrink-0 h-9 min-w-[38px] px-2 sm:px-2.5 rounded-lg flex items-center justify-center gap-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-white/5 text-white/80 hover:bg-white/15'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span className="hidden md:inline">{lbl}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -864,6 +934,7 @@ export default function App() {
           onHireSoldier={() => engineRef.current?.hireSoldier()}
           onBuyTurret={() => engineRef.current?.buyTurret()}
           onBuyWall={() => engineRef.current?.buyOrRepairWall()}
+          onBuyBoat={() => engineRef.current?.buyBoat()}
         />
       )}
 
@@ -872,12 +943,22 @@ export default function App() {
           language={language}
           connected={mpConnected}
           selfId={mpSelfId}
+          selfCode={mpSelfCode}
           playerName={draftName.trim() || t.defaultName}
           roomId={mpRoomId}
           onlinePlayers={onlinePlayers}
           statusMsg={inviteStatus}
+          statusOk={inviteStatusOk}
+          savedServerUrl={savedServerUrl}
           onInviteByName={(name) => mpRef.current?.inviteByName(name)}
+          onInviteById={(id) => mpRef.current?.inviteById(id)}
+          onJoinByCode={(code) => mpRef.current?.joinByCode(code)}
           onLeaveRoom={() => mpRef.current?.leaveRoom()}
+          onRetryConnect={() => mpRef.current?.retryConnect()}
+          onSaveServerUrl={(url) => {
+            setSavedServerUrl(url);
+            mpRef.current?.setServerUrl(url);
+          }}
           onClose={() => setShowFriends(false)}
         />
       )}
@@ -896,6 +977,7 @@ export default function App() {
           hud={hud}
           onNext={() => engineRef.current?.nextLevel()}
           onOpenShop={() => setShowShop(true)}
+          onContinueExplore={() => engineRef.current?.continueExploring()}
         />
       )}
 

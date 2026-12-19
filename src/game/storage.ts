@@ -67,6 +67,7 @@ export function loadProgress(): PersistedProgress {
         ownedTools,
         ownedOutfits,
         activeOutfit: typeof parsed.activeOutfit === 'string' ? parsed.activeOutfit : 'default',
+        boatOwned: Boolean(parsed.boatOwned),
         leaderboard:
           Array.isArray(parsed.leaderboard) && parsed.leaderboard.length > 0
             ? parsed.leaderboard
@@ -88,6 +89,7 @@ export function loadProgress(): PersistedProgress {
     ownedTools: [...DEFAULT_TOOLS],
     ownedOutfits: [...DEFAULT_OUTFITS],
     activeOutfit: 'default',
+    boatOwned: false,
     leaderboard: SEED_LEADERBOARD,
   };
 }
@@ -138,6 +140,7 @@ export function updateLeaderboard(
     ownedTools: ownedTools ?? current.ownedTools,
     ownedOutfits: ownedOutfits ?? current.ownedOutfits,
     activeOutfit: activeOutfit ?? current.activeOutfit,
+    boatOwned: Boolean(current.boatOwned),
     leaderboard: merged,
   };
   saveProgress(next);

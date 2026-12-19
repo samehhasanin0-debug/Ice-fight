@@ -253,6 +253,7 @@ export const DEFENSE_PRICES = {
   wallBuildPoints: 140,
   wallRepairPoints: 70,
   wallMaxHp: 240,
+  boatPoints: 1200,
 };
 
 export interface ShelterStageSpec {
@@ -375,7 +376,19 @@ export interface RemotePlayerMarker {
 export interface MinimapEntity {
   x: number;
   z: number;
-  kind: 'home' | 'rival' | 'rivalCaptured' | 'wolf' | 'bear' | 'crate' | 'friend' | 'soldier' | 'enemySoldier';
+  kind:
+    | 'home'
+    | 'rival'
+    | 'rivalCaptured'
+    | 'wolf'
+    | 'bear'
+    | 'crate'
+    | 'friend'
+    | 'soldier'
+    | 'enemySoldier'
+    | 'boat'
+    | 'islandRival'
+    | 'islandRivalCaptured';
   label?: string;
 }
 
@@ -418,7 +431,7 @@ export interface LeaderboardEntry {
 
 export interface ActionPrompt {
   label: string;
-  kind: 'gather' | 'build' | 'attack' | 'loot' | 'warm' | 'capture';
+  kind: 'gather' | 'build' | 'attack' | 'loot' | 'warm' | 'capture' | 'board' | 'disembark';
   canDo: boolean;
   costText?: string;
 }
@@ -433,6 +446,7 @@ export interface FloatingCallout {
 
 export interface OnlinePlayerInfo {
   id: string;
+  code?: string;
   name: string;
   gender: Gender;
   outfitId: string;
@@ -443,6 +457,7 @@ export interface FriendInvite {
   inviteId: string;
   fromId: string;
   fromName: string;
+  fromCode?: string;
   roomId: string;
 }
 
@@ -511,6 +526,17 @@ export interface HudSnapshot {
   soldierOrder: SoldierOrder;
   enemySoldiersAlive: number;
   musicTrack: MusicTrackId;
+  boatOwned: boolean;
+  boatUnlocked: boolean;
+  inBoat: boolean;
+  nearBoat: boolean;
+  canDisembark: boolean;
+  mainlandCaptured: number;
+  mainlandTotal: number;
+  islandsCaptured: number;
+  islandsTotal: number;
+  boatX: number;
+  boatZ: number;
 }
 
 export interface PersistedProgress {
@@ -525,6 +551,7 @@ export interface PersistedProgress {
   ownedTools: ToolId[];
   ownedOutfits: string[];
   activeOutfit: string;
+  boatOwned?: boolean;
   leaderboard: LeaderboardEntry[];
 }
 
