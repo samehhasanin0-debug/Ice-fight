@@ -1,4 +1,4 @@
-import { Music, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
+import { Film, Music, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import type { Gender } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -17,6 +17,7 @@ interface TitleOverlayProps {
   onOpenFriends: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
+  onReplayIntro: () => void;
 }
 
 export function TitleOverlay({
@@ -34,6 +35,7 @@ export function TitleOverlay({
   onOpenFriends,
   onToggleMute,
   onToggleMusic,
+  onReplayIntro,
 }: TitleOverlayProps) {
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-7 pointer-events-none">
@@ -54,6 +56,15 @@ export function TitleOverlay({
           >
             <Users className="w-4 h-4 text-sky-400" />
             <span>أصدقاء ({onlineCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={onReplayIntro}
+            aria-label="عرض المقدمة"
+            title="عرض المقدمة"
+            className="min-h-[42px] min-w-[42px] rounded-lg bg-[rgba(10,22,36,0.68)] hover:bg-[rgba(18,36,58,0.85)] border border-sky-400/35 text-sky-200 flex items-center justify-center transition-colors"
+          >
+            <Film className="w-4 h-4" />
           </button>
           <button
             type="button"

@@ -24,6 +24,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { IntroCinematic } from './components/IntroCinematic';
 import { Minimap } from './components/Minimap';
 import { MobileJoystick } from './components/MobileJoystick';
 import {
@@ -69,6 +70,7 @@ export default function App() {
   const [draftName, setDraftName] = useState<string>(() => loadProgress().playerName);
   const [draftGender, setDraftGender] = useState<Gender>(() => loadProgress().gender);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [showIntro, setShowIntro] = useState(true);
   const [showShop, setShowShop] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
@@ -275,8 +277,11 @@ export default function App() {
         </div>
       )}
 
+      {/* Opening Studio Logo + Short Cinematic Film */}
+      {showIntro && <IntroCinematic onComplete={() => setShowIntro(false)} />}
+
       {/* Title Screen */}
-      {hud && hud.phase === 'title' && (
+      {!showIntro && hud && hud.phase === 'title' && (
         <TitleOverlay
           playerName={draftName}
           gender={draftGender}
@@ -292,6 +297,7 @@ export default function App() {
           onOpenFriends={() => setShowFriends(true)}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onToggleMusic={() => engineRef.current?.toggleMusicMute()}
+          onReplayIntro={() => setShowIntro(true)}
         />
       )}
 

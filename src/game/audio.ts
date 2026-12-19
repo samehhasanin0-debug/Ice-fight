@@ -623,6 +623,56 @@ class ArcticAudio {
     this.playTone(880, 0.34, 0.1, 0.22);
   }
 
+  public playIntroLogoChime(): void {
+    if (this.muted || !this.ctx) return;
+    this.playTone(261.63, 1.3, 0.08, 0);
+    this.playTone(392.0, 1.2, 0.07, 0.14);
+    this.playTone(523.25, 1.4, 0.08, 0.28);
+    this.playTone(659.25, 1.6, 0.055, 0.45);
+  }
+
+  public playIntroHeartbeat(): void {
+    if (this.muted || !this.ctx) return;
+    this.playTone(64, 0.16, 0.16, 0);
+    this.playTone(52, 0.22, 0.11, 0.22);
+  }
+
+  public playIntroBearRoar(): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 0.55);
+    osc.frequency.exponentialRampToValueAtTime(50, now + 0.95);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(150, now + 0.95);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 1.0);
+
+    this.playNoiseBurst(0.85, 360, 0.12, 120);
+  }
+
+  public playIntroStartle(): void {
+    if (this.muted || !this.ctx) return;
+    this.playTone(110, 0.35, 0.18, 0);
+    this.playTone(330, 0.28, 0.12, 0);
+    this.playTone(466.16, 0.45, 0.09, 0.05);
+    this.playNoiseBurst(0.35, 1100, 0.12, 220);
+  }
+
   public dispose(): void {
     if (this.musicTimer !== null) {
       window.clearInterval(this.musicTimer);
