@@ -25,6 +25,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { IntroCinematic } from './components/IntroCinematic';
+import { LanguageGate } from './components/LanguageGate';
 import { Minimap } from './components/Minimap';
 import { MobileJoystick } from './components/MobileJoystick';
 import {
@@ -36,29 +37,37 @@ import {
   ShopModal,
 } from './components/Modals';
 import { TitleOverlay } from './components/TitleOverlay';
-import { audio, MUSIC_TRACK_LABELS } from './game/audio';
+import { audio } from './game/audio';
 import { ArcticSurvivalEngine } from './game/engine';
+import {
+  applyDocumentLanguage,
+  MUSIC_TRACK_LABELS_BY_LANG,
+  TOOL_LABELS_BY_LANG,
+  UI_TEXT,
+} from './game/i18n';
 import { MultiplayerClient } from './game/multiplayer';
-import { loadProgress, updateLeaderboard } from './game/storage';
+import { loadProgress, saveProgress, updateLeaderboard } from './game/storage';
 import {
   SHELTER_STAGES,
   TOOL_SPECS,
+  type CharacterAppearance,
   type FriendInvite,
   type Gender,
   type HudSnapshot,
+  type Language,
   type OnlinePlayerInfo,
   type PersistedProgress,
   type ToolId,
 } from './game/types';
 
-const TOOL_BUTTONS: { id: ToolId; label: string; icon: typeof Axe }[] = [
-  { id: 'axe', label: 'فأس', icon: Axe },
-  { id: 'pickaxe', label: 'معول', icon: Pickaxe },
-  { id: 'spear', label: 'رمح', icon: Sword },
-  { id: 'hammer', label: 'مطرقة', icon: Hammer },
-  { id: 'smg', label: 'رشاش', icon: Crosshair },
-  { id: 'rifle', label: 'بندقية', icon: Crosshair },
-  { id: 'lmg', label: 'ثقيل', icon: Crosshair },
+const TOOL_ICONS: { id: ToolId; icon: typeof Axe }[] = [
+  { id: 'axe', icon: Axe },
+  { id: 'pickaxe', icon: Pickaxe },
+  { id: 'spear', icon: Sword },
+  { id: 'hammer', icon: Hammer },
+  { id: 'smg', icon: Crosshair },
+  { id: 'rifle', icon: Crosshair },
+  { id: 'lmg', icon: Crosshair },
 ];
 
 export default function App() {
@@ -67,13 +76,25 @@ export default function App() {
   const mpRef = useRef<MultiplayerClient | null>(null);
 
   const [progress, setProgress] = useState<PersistedProgress>(() => loadProgress());
+  const [language, setLanguage] = useState<Language>(() => loadProgress().language ?? 'ar');
+  const [showLangGate, setShowLangGate] = useState(true);
   const [draftName, setDraftName] = useState<string>(() => loadProgress().playerName);
   const [draftGender, setDraftGender] = useState<Gender>(() => loadProgress().gender);
+  const [draftAppearance, setDraftAppearance] = useState<CharacterAppearance>(
+    () => loadProgress().appearance
+  );
   const [hud, setHud] = useState<HudSnapshot | null>(null);
-  const [showIntro, setShowIntro] = useState(true);
+  const [showIntro, setShowIntro] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
+
+  const t = UI_TEXT[language];
+  const isAr = language === 'ar';
+
+  useEffect(() => {
+    applyDocumentLanguage(language);
+  }, [language]);
 
   // Multiplayer state
   const [mpConnected, setMpConnected] = useState(false);
@@ -85,10 +106,12 @@ export default function App() {
 
   const draftNameRef = useRef(draftName);
   const draftGenderRef = useRef(draftGender);
+  const draftAppearanceRef = useRef(draftAppearance);
   useEffect(() => {
     draftNameRef.current = draftName;
     draftGenderRef.current = draftGender;
-  }, [draftName, draftGender]);
+    draftAppearanceRef.current = draftAppearance;
+  }, [draftName, draftGender, draftAppearance]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -131,6 +154,7 @@ export default function App() {
       {
         name: initial.playerName,
         gender: initial.gender,
+        appearance: initial.appearance,
         ownedTools: initial.ownedTools,
         ownedOutfits: initial.ownedOutfits,
         activeOutfit: initial.activeOutfit,
@@ -151,7 +175,8 @@ export default function App() {
               totalCaptured,
               ownedTools,
               ownedOutfits,
-              activeOutfit
+              activeOutfit,
+              draftAppearanceRef.current
             )
           );
           mpRef.current?.register(draftNameRef.current || initial.playerName, draftGenderRef.current, activeOutfit);
@@ -174,25 +199,81 @@ export default function App() {
     };
   }, []);
 
+  const applyLanguageChoice = (nextLang: Language, launchIntro = false) => {
+    audio.unlock();
+    setLanguage(nextLang);
+    applyDocumentLanguage(nextLang);
+    // Keep custom name, swap only default Arabic/English placeholder name
+    if (nextLang === 'en' && (draftName === 'طارق' || !draftName.trim())) {
+      setDraftName('Tarek');
+    } else if (nextLang === 'ar' && (draftName === 'Tarek' || !draftName.trim())) {
+      setDraftName('طارق');
+    }
+    setProgress((prev) => {
+      const updated: PersistedProgress = { ...prev, language: nextLang };
+      saveProgress(updated);
+      return updated;
+    });
+    if (launchIntro) {
+      setShowLangGate(false);
+      setShowIntro(true);
+    }
+  };
+
   const handleNameChange = (name: string) => {
     setDraftName(name);
-    engineRef.current?.setCharacterPreview(name, draftGender);
-    mpRef.current?.register(name.trim() || 'طارق', draftGender, hud?.activeOutfit || progress.activeOutfit);
+    engineRef.current?.setCharacterPreview(name, draftGender, draftAppearance);
+    mpRef.current?.register(
+      name.trim() || t.defaultName,
+      draftGender,
+      hud?.activeOutfit || progress.activeOutfit
+    );
   };
 
   const handleGenderChange = (gender: Gender) => {
     setDraftGender(gender);
-    engineRef.current?.setCharacterPreview(draftName, gender);
-    mpRef.current?.register(draftName.trim() || 'طارق', gender, hud?.activeOutfit || progress.activeOutfit);
+    engineRef.current?.setCharacterPreview(draftName, gender, draftAppearance);
+    mpRef.current?.register(
+      draftName.trim() || t.defaultName,
+      gender,
+      hud?.activeOutfit || progress.activeOutfit
+    );
+  };
+
+  const handleAppearanceChange = (next: CharacterAppearance) => {
+    setDraftAppearance(next);
+    engineRef.current?.setCharacterPreview(draftName, draftGender, next);
+    setProgress((prev) => {
+      const updated: PersistedProgress = {
+        ...prev,
+        language,
+        playerName: draftName.trim() || prev.playerName,
+        gender: draftGender,
+        appearance: next,
+      };
+      saveProgress(updated);
+      return updated;
+    });
   };
 
   const handleStart = () => {
-    const finalName = draftName.trim() || 'طارق';
+    const finalName = draftName.trim() || t.defaultName;
     setDraftName(finalName);
     setShowShop(false);
     setShowLeaderboard(false);
+    setProgress((prev) => {
+      const updated: PersistedProgress = {
+        ...prev,
+        language,
+        playerName: finalName,
+        gender: draftGender,
+        appearance: draftAppearance,
+      };
+      saveProgress(updated);
+      return updated;
+    });
     mpRef.current?.register(finalName, draftGender, hud?.activeOutfit || progress.activeOutfit);
-    engineRef.current?.startNewGame(finalName, draftGender);
+    engineRef.current?.startNewGame(finalName, draftGender, draftAppearance);
   };
 
   const handleAcceptInvite = () => {
@@ -200,7 +281,7 @@ export default function App() {
     mpRef.current?.acceptInvite(incomingInvite.roomId);
     setIncomingInvite(null);
     if (hud?.phase === 'title') {
-      engineRef.current?.startNewGame(draftName.trim() || 'طارق', draftGender);
+      engineRef.current?.startNewGame(draftName.trim() || t.defaultName, draftGender, draftAppearance);
     }
   };
 
@@ -222,14 +303,14 @@ export default function App() {
   const frostOpacity = hud && hud.phase === 'playing' ? Math.max(0, (48 - hud.warmth) / 48) * 0.9 : 0;
   const activeIsGun = hud ? Boolean(TOOL_SPECS[hud.activeTool]?.isGun) : false;
 
-  const visibleToolButtons = TOOL_BUTTONS.filter(
+  const visibleToolButtons = TOOL_ICONS.filter(
     (tb) => !TOOL_SPECS[tb.id].isGun || (hud?.ownedTools.includes(tb.id) ?? false)
   );
 
   return (
     <div
       className="fixed inset-0 w-full full-viewport overflow-hidden bg-[#0d1929]"
-      dir="rtl"
+      dir={isAr ? 'rtl' : 'ltr'}
     >
       {/* Isolated WebGL Viewport Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
@@ -256,9 +337,9 @@ export default function App() {
       {incomingInvite && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92vw] max-w-sm rounded-2xl border border-sky-400 bg-[rgba(10,28,46,0.96)] p-3.5 shadow-2xl flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs font-bold text-sky-300">دعوة لعب أونلاين</div>
+            <div className="text-xs font-bold text-sky-300">{t.onlineInviteTitle}</div>
             <div className="text-sm font-extrabold text-white truncate">
-              {incomingInvite.fromName} يدعوك للانضمام
+              {incomingInvite.fromName} {t.invitingYou}
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -267,34 +348,43 @@ export default function App() {
               onClick={handleAcceptInvite}
               className="min-h-[38px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
             >
-              قبول
+              {t.accept}
             </button>
             <button
               type="button"
               onClick={() => setIncomingInvite(null)}
               className="min-h-[38px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
             >
-              رفض
+              {t.decline}
             </button>
           </div>
         </div>
       )}
 
+      {/* Opening Language Chooser (Arabic Fusha / English) before Intro Film */}
+      {showLangGate && <LanguageGate onSelect={(lang) => applyLanguageChoice(lang, true)} />}
+
       {/* Opening Studio Logo + Short Cinematic Film */}
-      {showIntro && <IntroCinematic onComplete={() => setShowIntro(false)} />}
+      {!showLangGate && showIntro && (
+        <IntroCinematic language={language} onComplete={() => setShowIntro(false)} />
+      )}
 
       {/* Title Screen */}
-      {!showIntro && hud && hud.phase === 'title' && (
+      {!showLangGate && !showIntro && hud && hud.phase === 'title' && (
         <TitleOverlay
+          language={language}
           playerName={draftName}
           gender={draftGender}
+          appearance={draftAppearance}
           muted={hud.muted}
           musicMuted={hud.musicMuted}
           highScore={progress.highScore}
           highestLevel={progress.highestLevel}
           onlineCount={Math.max(0, onlinePlayers.filter((p) => p.id !== mpSelfId).length)}
+          onLanguageChange={(lang) => applyLanguageChoice(lang, false)}
           onNameChange={handleNameChange}
           onGenderChange={handleGenderChange}
+          onAppearanceChange={handleAppearanceChange}
           onStart={handleStart}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
           onOpenFriends={() => setShowFriends(true)}
@@ -328,7 +418,8 @@ export default function App() {
                 className="fixed -translate-x-1/2 -translate-y-full pointer-events-none px-2 py-0.5 rounded-md bg-sky-900/90 border border-sky-300/70 text-[11px] font-bold text-white shadow whitespace-nowrap"
                 style={{ left: `${fp.screenX}%`, top: `${fp.screenY}%` }}
               >
-                {fp.name} · {fp.distance}م
+                {fp.name} · {fp.distance}
+                {t.mUnit}
               </div>
             ) : null
           )}
@@ -348,7 +439,9 @@ export default function App() {
                       : 'bg-[rgba(22,16,24,0.86)] border-rose-400/70 text-rose-100'
                   }`}
                 >
-                  {rm.captured ? `مأواك · ${rm.name}` : `${rm.name} · ${rm.distance}م`}
+                  {rm.captured
+                    ? `${t.yourShelter} · ${rm.name}`
+                    : `${rm.name} · ${rm.distance}${t.mUnit}`}
                 </div>
                 {!rm.captured && (
                   <div className="w-16 h-1.5 rounded-full bg-slate-950/85 overflow-hidden border border-white/25">
@@ -380,7 +473,10 @@ export default function App() {
               <div className="rounded-xl border border-white/20 bg-[rgba(10,22,36,0.82)] p-2 shadow-lg">
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-bold text-white truncate max-w-[100px]">{hud.playerName}</span>
-                  <span className="text-amber-300 font-bold tabular-nums">م{hud.level}</span>
+                  <span className="text-amber-300 font-bold tabular-nums">
+                    {t.levelPrefix}
+                    {hud.level}
+                  </span>
                 </div>
 
                 {/* Health Bar */}
@@ -442,21 +538,24 @@ export default function App() {
             <div className="hidden sm:flex flex-col items-center gap-1">
               <div className="rounded-xl border border-white/15 bg-[rgba(10,22,36,0.78)] px-3.5 py-1.5 flex items-center gap-3 text-xs font-bold tabular-nums text-white shadow">
                 <span className={hud.shelterStage >= hud.targetShelterStage ? 'text-emerald-400' : ''}>
-                  المأوى {hud.shelterStage}/{hud.targetShelterStage}
+                  {t.shelter} {hud.shelterStage}/{hud.targetShelterStage}
                 </span>
                 <span aria-hidden="true" className="text-white/30">·</span>
                 <span className={hud.kills >= hud.targetKills ? 'text-emerald-400' : ''}>
-                  التهديدات {hud.kills}/{hud.targetKills}
+                  {t.threats} {hud.kills}/{hud.targetKills}
                 </span>
                 <span aria-hidden="true" className="text-white/30">·</span>
                 <span className={hud.captured >= hud.targetCaptures ? 'text-emerald-400' : ''}>
-                  السيطرة {hud.captured}/{hud.targetCaptures}
+                  {t.control} {hud.captured}/{hud.targetCaptures}
                 </span>
               </div>
               {hud.isBlizzard && (
                 <div className="px-3 py-1 rounded-lg bg-sky-900/90 border border-sky-300/60 text-xs font-bold text-sky-100 flex items-center gap-1.5">
                   <Snowflake className="w-3.5 h-3.5" />
-                  <span>عاصفة جليدية ({hud.stormCountdown}ث)</span>
+                  <span>
+                    {t.blizzard} ({hud.stormCountdown}
+                    {t.secUnit})
+                  </span>
                 </div>
               )}
             </div>
@@ -467,7 +566,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowShop(true)}
-                  aria-label="المتجر والتطوير"
+                  aria-label={t.shopTitle}
                   className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/60 text-amber-300 flex items-center justify-center shadow"
                 >
                   <ShoppingBag className="w-4 h-4" />
@@ -475,7 +574,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowFriends(true)}
-                  aria-label="الأصدقاء والأونلاين"
+                  aria-label={t.friendsTitle}
                   className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-sky-400/50 text-sky-300 flex items-center justify-center shadow"
                 >
                   <Users className="w-4 h-4" />
@@ -483,7 +582,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleMusicMute()}
-                  aria-label="الموسيقى"
+                  aria-label={hud.musicMuted ? t.musicOn : t.musicOff}
                   className={`min-h-[40px] min-w-[40px] rounded-xl border flex items-center justify-center shadow ${
                     hud.musicMuted
                       ? 'bg-[rgba(10,22,36,0.72)] border-white/15 text-white/40'
@@ -495,7 +594,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.togglePause()}
-                  aria-label="إيقاف مؤقت"
+                  aria-label={t.pauseTitle}
                   className="min-h-[40px] min-w-[40px] rounded-xl bg-[rgba(10,22,36,0.84)] hover:bg-[rgba(18,36,58,0.94)] border border-white/20 text-white flex items-center justify-center shadow"
                 >
                   <Pause className="w-4 h-4" />
@@ -503,7 +602,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleSoldierOrder()}
-                  aria-label="أمر الجنود"
+                  aria-label={t.soldiersDefend}
                   className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
                     hud.soldierOrder === 'assault'
                       ? 'bg-rose-600 border-rose-200 text-white'
@@ -515,21 +614,21 @@ export default function App() {
                   ) : (
                     <Shield className="w-3.5 h-3.5" />
                   )}
-                  <span>{hud.soldierOrder === 'assault' ? 'الجنود: هجوم' : 'الجنود: دفاع'}</span>
+                  <span>{hud.soldierOrder === 'assault' ? t.soldiersAssault : t.soldiersDefend}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.cycleMusicTrack()}
-                  aria-label="تغيير الموسيقى"
+                  aria-label="Music Track"
                   className="col-span-2 min-h-[34px] rounded-lg bg-[rgba(10,22,36,0.82)] hover:bg-[rgba(18,36,58,0.94)] border border-amber-400/40 text-amber-200 flex items-center justify-center gap-1 text-[11px] font-bold"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
-                  <span>{MUSIC_TRACK_LABELS[hud.musicTrack]}</span>
+                  <span>{MUSIC_TRACK_LABELS_BY_LANG[language][hud.musicTrack]}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleCameraMode()}
-                  aria-label="تبديل المنظور"
+                  aria-label="Camera"
                   className={`col-span-2 min-h-[34px] rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-bold transition-colors ${
                     hud.cameraMode === 'first'
                       ? 'bg-sky-500 border-sky-200 text-slate-950'
@@ -537,16 +636,16 @@ export default function App() {
                   }`}
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  <span>{hud.cameraMode === 'first' ? 'منظور أول' : 'منظور ثالث'}</span>
+                  <span>{hud.cameraMode === 'first' ? t.firstPerson : t.thirdPerson}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleMute()}
-                  aria-label={hud.muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+                  aria-label={hud.muted ? t.unmute : t.mute}
                   className="col-span-2 min-h-[34px] rounded-lg bg-[rgba(10,22,36,0.78)] border border-white/15 text-white/90 flex items-center justify-center gap-1 text-[11px] font-bold"
                 >
                   {hud.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                  <span>{hud.muted ? 'مكتوم' : 'صوت'}</span>
+                  <span>{hud.muted ? t.mutedShort : t.soundShort}</span>
                 </button>
               </div>
               <Minimap
@@ -562,20 +661,21 @@ export default function App() {
           <div className="sm:hidden flex flex-col items-center gap-1 px-3">
             <div className="rounded-lg border border-white/15 bg-[rgba(10,22,36,0.78)] px-3 py-1 flex items-center gap-2.5 text-[11px] font-bold tabular-nums text-white">
               <span className={hud.shelterStage >= hud.targetShelterStage ? 'text-emerald-400' : ''}>
-                مأوى {hud.shelterStage}/{hud.targetShelterStage}
+                {t.shelter} {hud.shelterStage}/{hud.targetShelterStage}
               </span>
               <span className="text-white/30">·</span>
               <span className={hud.kills >= hud.targetKills ? 'text-emerald-400' : ''}>
-                صيد {hud.kills}/{hud.targetKills}
+                {t.hunt} {hud.kills}/{hud.targetKills}
               </span>
               <span className="text-white/30">·</span>
               <span className={hud.captured >= hud.targetCaptures ? 'text-emerald-400' : ''}>
-                سيطرة {hud.captured}/{hud.targetCaptures}
+                {t.control} {hud.captured}/{hud.targetCaptures}
               </span>
             </div>
             {hud.isBlizzard && (
               <div className="px-2.5 py-0.5 rounded-md bg-sky-900/90 border border-sky-300/60 text-[11px] font-bold text-sky-100">
-                عاصفة جليدية ({hud.stormCountdown}ث)
+                {t.blizzard} ({hud.stormCountdown}
+                {t.secUnit})
               </div>
             )}
           </div>
@@ -595,17 +695,32 @@ export default function App() {
             <MobileJoystick onMove={(dx, dy) => engineRef.current?.setJoystick(dx, dy)} />
 
             {/* Desktop Resources + Tool Switcher */}
-            <div dir="rtl" className="hidden md:flex flex-col items-center gap-1.5 pointer-events-auto">
+            <div
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="hidden md:flex flex-col items-center gap-1.5 pointer-events-auto"
+            >
               <div className="flex items-center gap-3 rounded-lg bg-[rgba(10,22,36,0.82)] border border-white/15 px-3 py-1 text-xs font-bold tabular-nums text-white">
-                <span className="text-amber-200">خشب: {hud.resources.wood}</span>
+                <span className="text-amber-200">
+                  {t.wood}: {hud.resources.wood}
+                </span>
                 <span className="text-white/30">·</span>
-                <span className="text-slate-200">حجر: {hud.resources.stone}</span>
+                <span className="text-slate-200">
+                  {t.stone}: {hud.resources.stone}
+                </span>
                 <span className="text-white/30">·</span>
-                <span className="text-orange-200">فرو: {hud.resources.fur}</span>
+                <span className="text-orange-200">
+                  {t.fur}: {hud.resources.fur}
+                </span>
                 <span className="text-white/30">·</span>
-                <span className="text-emerald-300">جنودك: {hud.soldiersCount}</span>
-                <span className="text-rose-300">جنود العدو: {hud.enemySoldiersAlive}</span>
-                <span className="text-amber-300">أبراج: {hud.turretsCount}</span>
+                <span className="text-emerald-300">
+                  {t.yourSoldiers}: {hud.soldiersCount}
+                </span>
+                <span className="text-rose-300">
+                  {t.enemySoldiers}: {hud.enemySoldiersAlive}
+                </span>
+                <span className="text-amber-300">
+                  {t.turrets}: {hud.turretsCount}
+                </span>
               </div>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[54vw] overflow-x-auto">
                 {visibleToolButtons.map((tb) => {
@@ -623,7 +738,7 @@ export default function App() {
                       }`}
                     >
                       <Icon className="w-4 h-4" />
-                      <span>{tb.label}</span>
+                      <span>{TOOL_LABELS_BY_LANG[language][tb.id]}</span>
                     </button>
                   );
                 })}
@@ -631,24 +746,33 @@ export default function App() {
             </div>
 
             {/* Bottom-right Actions */}
-            <div dir="rtl" className="flex flex-col items-end gap-2 pointer-events-auto">
+            <div dir={isAr ? 'rtl' : 'ltr'} className="flex flex-col items-end gap-2 pointer-events-auto">
               <div className="md:hidden flex items-center gap-2 rounded-lg bg-[rgba(10,22,36,0.82)] border border-white/15 px-2.5 py-1 text-[11px] font-bold tabular-nums text-white">
-                <span className="text-amber-200">خشب {hud.resources.wood}</span>
-                <span className="text-slate-200">حجر {hud.resources.stone}</span>
-                <span className="text-orange-200">فرو {hud.resources.fur}</span>
-                <span className="text-rose-300">عدو {hud.enemySoldiersAlive}</span>
+                <span className="text-amber-200">
+                  {t.wood} {hud.resources.wood}
+                </span>
+                <span className="text-slate-200">
+                  {t.stone} {hud.resources.stone}
+                </span>
+                <span className="text-orange-200">
+                  {t.fur} {hud.resources.fur}
+                </span>
+                <span className="text-rose-300">
+                  {t.enemyShort} {hud.enemySoldiersAlive}
+                </span>
               </div>
 
               <div className="md:hidden flex items-center gap-1 p-1 rounded-xl bg-[rgba(10,22,36,0.86)] border border-white/20 max-w-[58vw] overflow-x-auto">
                 {visibleToolButtons.map((tb) => {
                   const Icon = tb.icon;
                   const active = hud.activeTool === tb.id;
+                  const lbl = TOOL_LABELS_BY_LANG[language][tb.id];
                   return (
                     <button
                       key={tb.id}
                       type="button"
                       onClick={() => engineRef.current?.setTool(tb.id)}
-                      aria-label={tb.label}
+                      aria-label={lbl}
                       className={`shrink-0 min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center transition-colors ${
                         active ? 'bg-amber-500 text-slate-950' : 'text-white/75'
                       }`}
@@ -663,7 +787,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.eatRation()}
-                  aria-label="استخدام مؤونة"
+                  aria-label={t.upgRation}
                   className="relative w-12 h-12 rounded-full bg-[rgba(10,36,28,0.88)] border-2 border-emerald-400/70 text-emerald-300 flex items-center justify-center shadow-lg active:scale-95 transition-transform"
                 >
                   <Utensils className="w-5 h-5" />
@@ -675,7 +799,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerBuildOrInteract()}
-                  aria-label="بناء وتطوير المأوى"
+                  aria-label={t.build}
                   className={`h-14 px-3.5 rounded-2xl border-2 font-display font-extrabold text-xs flex flex-col items-center justify-center shadow-lg active:scale-95 transition-all ${
                     canBuildNow
                       ? 'bg-amber-500 border-amber-200 text-slate-950'
@@ -683,7 +807,7 @@ export default function App() {
                   }`}
                 >
                   <Home className="w-4 h-4 mb-0.5" />
-                  <span>{nextStageSpec ? 'بناء' : 'مأوى'}</span>
+                  <span>{nextStageSpec ? t.build : t.shelterShort}</span>
                 </button>
 
                 {/* Primary Hold-to-Fire / Attack / Gather button */}
@@ -693,7 +817,7 @@ export default function App() {
                   onPointerUp={() => engineRef.current?.setActionHeld(false)}
                   onPointerLeave={() => engineRef.current?.setActionHeld(false)}
                   onPointerCancel={() => engineRef.current?.setActionHeld(false)}
-                  aria-label="إطلاق أو هجوم أو جمع"
+                  aria-label={t.fire}
                   className={`w-16 h-16 rounded-full border-2 text-white font-display font-extrabold text-xs flex flex-col items-center justify-center shadow-xl active:scale-95 transition-transform touch-none ${
                     activeIsGun
                       ? 'bg-amber-600 hover:bg-amber-500 border-amber-200'
@@ -703,12 +827,12 @@ export default function App() {
                   {activeIsGun ? <Crosshair className="w-6 h-6" /> : <Sword className="w-6 h-6" />}
                   <span className="text-[10px] leading-tight">
                     {activeIsGun
-                      ? 'إطلاق'
+                      ? t.fire
                       : hud.actionPrompt?.kind === 'gather'
-                      ? 'جمع'
+                      ? t.gather
                       : hud.actionPrompt?.kind === 'loot'
-                      ? 'فتح'
-                      : 'هجوم'}
+                      ? t.open
+                      : t.attack}
                   </span>
                 </button>
               </div>
@@ -720,6 +844,7 @@ export default function App() {
       {/* Modals */}
       {hud && hud.phase === 'paused' && (
         <PauseModal
+          language={language}
           onResume={() => engineRef.current?.togglePause()}
           onRestart={() => engineRef.current?.startLevel(hud.level, false)}
           onExit={() => engineRef.current?.returnToTitle()}
@@ -728,6 +853,7 @@ export default function App() {
 
       {showShop && hud && (
         <ShopModal
+          language={language}
           hud={hud}
           onClose={() => setShowShop(false)}
           onBuyUpgrade={(kind) => engineRef.current?.upgradeItem(kind)}
@@ -741,9 +867,10 @@ export default function App() {
 
       {showFriends && (
         <FriendsModal
+          language={language}
           connected={mpConnected}
           selfId={mpSelfId}
-          playerName={draftName.trim() || 'طارق'}
+          playerName={draftName.trim() || t.defaultName}
           roomId={mpRoomId}
           onlinePlayers={onlinePlayers}
           statusMsg={inviteStatus}
@@ -755,6 +882,7 @@ export default function App() {
 
       {showLeaderboard && (
         <LeaderboardModal
+          language={language}
           entries={progress.leaderboard}
           onClose={() => setShowLeaderboard(false)}
         />
@@ -762,6 +890,7 @@ export default function App() {
 
       {hud && hud.phase === 'levelComplete' && !showShop && (
         <LevelCompleteModal
+          language={language}
           hud={hud}
           onNext={() => engineRef.current?.nextLevel()}
           onOpenShop={() => setShowShop(true)}
@@ -770,8 +899,15 @@ export default function App() {
 
       {hud && hud.phase === 'gameOver' && (
         <GameOverModal
+          language={language}
           hud={hud}
-          onRestart={() => engineRef.current?.startNewGame(draftName.trim() || 'طارق', draftGender)}
+          onRestart={() =>
+            engineRef.current?.startNewGame(
+              draftName.trim() || t.defaultName,
+              draftGender,
+              draftAppearance
+            )
+          }
           onExit={() => engineRef.current?.returnToTitle()}
         />
       )}

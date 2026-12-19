@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { audio } from '../game/audio';
+import { INTRO_SCRIPT } from '../game/i18n';
+import type { Language } from '../game/types';
 
 interface IntroCinematicProps {
+  language: Language;
   onComplete: () => void;
 }
 
@@ -64,33 +67,6 @@ interface NarrationCue {
   rate: number;
 }
 
-const CUES: Record<'logo' | 'wake' | 'danger' | 'flee', NarrationCue> = {
-  logo: {
-    id: 'logo',
-    text: 'منصة آدم للألعاب، تقدم تجربة البقاء القطبية.',
-    pitch: 0.9,
-    rate: 0.9,
-  },
-  wake: {
-    id: 'wake',
-    text: 'أين أنا؟ الجو شديد البرودة هنا!',
-    pitch: 0.94,
-    rate: 0.9,
-  },
-  danger: {
-    id: 'danger',
-    text: 'خطر! دببة قطبية تندفع نحوك من بعيد!',
-    pitch: 0.88,
-    rate: 0.96,
-  },
-  flee: {
-    id: 'flee',
-    text: 'اهرب! استيقظ وواجه صراع الحياة!',
-    pitch: 0.85,
-    rate: 0.98,
-  },
-};
-
 interface SnowFlake {
   x: number;
   y: number;
@@ -117,7 +93,9 @@ interface BearState {
  * - 13.8–15.6s: Spotlight expands revealing arctic ice, aurora, mountains & distant polar bears appearing + danger line
  * - 15.6–24.8s: Immediate startled jump -> man sprints straight toward the screen as soon as he spots the bears chasing behind -> seamless game reveal
  */
-export function IntroCinematic({ onComplete }: IntroCinematicProps) {
+export function IntroCinematic({ language, onComplete }: IntroCinematicProps) {
+  const script = INTRO_SCRIPT[language];
+  const CUES = script.cues;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const completedRef = useRef(false);
   const mutedRef = useRef(audio.isMuted());
@@ -125,7 +103,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
   const speakingRef = useRef<boolean>(false);
   const lastSpokenIdRef = useRef<string>('');
   const [muted, setMuted] = useState(() => audio.isMuted());
-  const [audioHint, setAudioHint] = useState(true);
+  const [audioHint, setAudioHint] = useState(false);
   const [subtitle, setSubtitle] = useState('');
   const [subtitleColor, setSubtitleColor] = useState('#e0f2fe');
   const [fadeOut, setFadeOut] = useState(false);
@@ -133,24 +111,28 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
   const speakCue = (cue: NarrationCue, force = false) => {
     if (mutedRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (!force && lastSpokenIdRef.current === cue.id) return;
-    // Never chop off an active Arabic sentence unless forced by a direct tap replay
+    // Never chop off an active sentence unless forced by a direct tap replay
     if (!force && speakingRef.current) return;
     try {
       const synth = window.speechSynthesis;
       if (force) synth.cancel();
       const utter = new SpeechSynthesisUtterance(cue.text);
-      utter.lang = 'ar-SA';
+      utter.lang = script.speechLang;
       utter.pitch = cue.pitch;
       utter.rate = cue.rate;
       utter.volume = 1;
       const voices = synth.getVoices ? synth.getVoices() : [];
-      const arVoice =
-        voices.find((v) => v.lang.toLowerCase().startsWith('ar-eg')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('ar'));
-      if (arVoice) {
-        utter.voice = arVoice;
-        utter.lang = arVoice.lang;
+      const chosenVoice =
+        language === 'ar'
+          ? voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith('ar-001')) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith('ar'))
+          : voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+      if (chosenVoice) {
+        utter.voice = chosenVoice;
+        utter.lang = chosenVoice.lang;
       }
       speakingRef.current = true;
       lastSpokenIdRef.current = cue.id;
@@ -209,12 +191,13 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
     const checkRunning = () => {
       try {
         const ctxState = (audio as unknown as { ctx?: AudioContext }).ctx?.state;
-        if (ctxState === 'running') setAudioHint(false);
+        if (ctxState && ctxState !== 'running') setAudioHint(true);
+        else setAudioHint(false);
       } catch {
         // Ignore
       }
     };
-    window.setTimeout(checkRunning, 180);
+    window.setTimeout(checkRunning, 220);
 
     let width = 1280;
     let height = 720;
@@ -403,11 +386,11 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#f8fafc';
       ctx.font = '800 32px Cairo, Tajawal, sans-serif';
-      ctx.fillText('منصة آدم للألعاب', 0, 82);
+      ctx.fillText(script.platformTitle, 0, 82);
 
       ctx.fillStyle = '#93c5fd';
       ctx.font = '600 15px Tajawal, Cairo, sans-serif';
-      ctx.fillText('تُقدّم تجربة البقاء القطبية', 0, 110);
+      ctx.fillText(script.platformSub, 0, 110);
 
       const barW = 150 * easeOutCubic(t / 1.8);
       ctx.fillStyle = '#f59e0b';
@@ -993,7 +976,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       else setMusicPhase('impact');
 
       if (t >= 9.3) triggerCueOnce(CUES.wake);
-      if (t >= 14.2) {
+      if (t >= 14.05) {
         triggerCueOnce(CUES.danger);
         if (!cueRoar && t >= 14.85) {
           cueRoar = true;
@@ -1003,6 +986,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       if (t >= 15.6 && !cueStartleSfx) {
         cueStartleSfx = true;
         audio.playIntroStartle();
+        audio.playPanicScream();
       }
       if (t >= 19.2) {
         triggerCueOnce(CUES.flee);
@@ -1149,7 +1133,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
       window.removeEventListener('orientationchange', handleOrientation);
       window.visualViewport?.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [language]);
 
   const handleToggleMute = () => {
     unlockNarrationAndMusic(false);
@@ -1161,7 +1145,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
 
   return (
     <div
-      dir="rtl"
+      dir={language === 'ar' ? 'rtl' : 'ltr'}
       className="full-viewport"
       onClick={() => {
         if (audioHint) {
@@ -1216,7 +1200,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
             zIndex: 62,
           }}
         >
-          🔊 اضغط لتشغيل الصوت والموسيقى
+          {script.enableAudio}
         </button>
       )}
 
@@ -1264,7 +1248,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
             e.stopPropagation();
             handleToggleMute();
           }}
-          aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          aria-label={muted ? script.unmuteLabel : script.muteLabel}
           style={{
             pointerEvents: 'auto',
             minWidth: '42px',
@@ -1301,7 +1285,7 @@ export function IntroCinematic({ onComplete }: IntroCinematicProps) {
             fontSize: '13px',
           }}
         >
-          تخطي المقدمة
+          {script.skip}
         </button>
       </div>
     </div>

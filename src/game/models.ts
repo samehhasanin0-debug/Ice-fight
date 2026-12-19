@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { MaterialLibrary } from './materials';
-import { OUTFIT_CATALOG, type Gender, type ToolId } from './types';
+import { OUTFIT_CATALOG, type CharacterAppearance, type FaceShapeId, type Gender, type ToolId } from './types';
 
 export interface HumanRig {
   root: THREE.Group;
@@ -13,10 +13,14 @@ export interface HumanRig {
   tools: Record<ToolId, THREE.Group>;
   setTool: (tool: ToolId) => void;
   setOutfit: (outfitId: string, gender: Gender) => void;
+  setAppearance: (appearance: CharacterAppearance, activeOutfit?: string) => void;
   flashMaterials: THREE.MeshStandardMaterial[];
   parkaMat: THREE.MeshStandardMaterial;
   pantsMat: THREE.MeshStandardMaterial;
   trimMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
+  bootMat: THREE.MeshStandardMaterial;
+  skull: THREE.Mesh;
 }
 
 export interface ShelterRig {
@@ -213,7 +217,11 @@ export function buildHumanCharacter(
     roughness: 0.88,
     metalness: 0.04,
   });
-  const bootMat = mats.leather;
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: 0x4a311f,
+    roughness: 0.82,
+    metalness: 0.08,
+  });
   const skinMat = gender === 'male' ? mats.skinMale : mats.skinFemale;
   const flashMaterials = [parkaMat, pantsMat];
 
@@ -430,6 +438,23 @@ export function buildHumanCharacter(
     trimMat.color.setHex(spec.trimColor);
   };
 
+  const FACE_SCALES: Record<FaceShapeId, [number, number, number]> = {
+    oval: [0.94, 1.07, 0.98],
+    square: [1.06, 0.96, 1.0],
+    round: [1.06, 1.02, 1.06],
+    sharp: [0.88, 1.12, 0.94],
+  };
+
+  const setAppearance = (appearance: CharacterAppearance, activeOutfit = 'default') => {
+    hairMat.color.set(appearance.hairColor);
+    bootMat.color.set(appearance.bootColor);
+    const [sx, sy, sz] = FACE_SCALES[appearance.faceShape] ?? FACE_SCALES.oval;
+    skull.scale.set(sx, sy, sz);
+    if (!activeOutfit || activeOutfit === 'default') {
+      parkaMat.color.set(appearance.jacketColor);
+    }
+  };
+
   return {
     root,
     bodyPivot,
@@ -441,10 +466,14 @@ export function buildHumanCharacter(
     tools,
     setTool,
     setOutfit,
+    setAppearance,
     flashMaterials,
     parkaMat,
     pantsMat,
     trimMat,
+    hairMat,
+    bootMat,
+    skull,
   };
 }
 

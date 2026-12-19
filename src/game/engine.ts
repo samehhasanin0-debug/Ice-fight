@@ -30,6 +30,7 @@ import {
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import {
   DEFENSE_PRICES,
+  DEFAULT_APPEARANCE,
   DEFAULT_RIVAL_NAMES,
   getLevelGoal,
   OUTFIT_CATALOG,
@@ -37,6 +38,7 @@ import {
   TOOL_SPECS,
   type ActionPrompt,
   type CameraMode,
+  type CharacterAppearance,
   type FloatingCallout,
   type GamePhase,
   type Gender,
@@ -287,6 +289,7 @@ export class ArcticSurvivalEngine {
   private level = 1;
   private playerName = 'طارق';
   private gender: Gender = 'male';
+  private appearance: CharacterAppearance = { ...DEFAULT_APPEARANCE };
   private playerX = 0;
   private playerZ = 6.2;
   private playerRotY = Math.PI;
@@ -379,6 +382,7 @@ export class ArcticSurvivalEngine {
     initial: {
       name: string;
       gender: Gender;
+      appearance?: CharacterAppearance;
       ownedTools: ToolId[];
       ownedOutfits: string[];
       activeOutfit: string;
@@ -388,6 +392,9 @@ export class ArcticSurvivalEngine {
     this.container = container;
     this.playerName = initial.name || 'طارق';
     this.gender = initial.gender;
+    if (initial.appearance) {
+      this.appearance = { ...initial.appearance };
+    }
     this.ownedTools = [...initial.ownedTools];
     this.ownedOutfits = [...initial.ownedOutfits];
     this.activeOutfit = initial.activeOutfit || 'default';
@@ -919,6 +926,7 @@ export class ArcticSurvivalEngine {
     }
     this.playerRig = buildHumanCharacter(this.mats, this.gender, undefined, false);
     this.playerRig.setOutfit(this.activeOutfit, this.gender);
+    this.playerRig.setAppearance(this.appearance, this.activeOutfit);
     this.playerRig.setTool(this.activeTool);
     this.playerRig.root.position.set(
       this.playerX,
@@ -1350,9 +1358,17 @@ export class ArcticSurvivalEngine {
   }
 
   // Public UI API
-  public setCharacterPreview(name: string, gender: Gender): void {
+  public setCharacterPreview(
+    name: string,
+    gender: Gender,
+    appearance?: CharacterAppearance
+  ): void {
     this.playerName = name.trim() || 'طارق';
-    if (this.gender !== gender) {
+    if (appearance) {
+      this.appearance = { ...appearance };
+    }
+    const genderChanged = this.gender !== gender;
+    if (genderChanged) {
       this.gender = gender;
       this.initHeroAndHome();
       if (this.phase === 'title') {
@@ -1364,14 +1380,23 @@ export class ArcticSurvivalEngine {
         );
         this.playerRig.root.rotation.y = this.playerRotY;
       }
+    } else if (this.playerRig) {
+      this.playerRig.setAppearance(this.appearance, this.activeOutfit);
     }
     this.emitHud();
   }
 
-  public startNewGame(name: string, gender: Gender): void {
+  public startNewGame(
+    name: string,
+    gender: Gender,
+    appearance?: CharacterAppearance
+  ): void {
     audio.unlock();
     this.playerName = name.trim() || 'طارق';
     this.gender = gender;
+    if (appearance) {
+      this.appearance = { ...appearance };
+    }
     this.level = 1;
     this.score = 0;
     this.coins = 60;
@@ -1582,6 +1607,7 @@ export class ArcticSurvivalEngine {
     }
     this.activeOutfit = outfitId;
     this.playerRig.setOutfit(outfitId, this.gender);
+    this.playerRig.setAppearance(this.appearance, outfitId);
     this.persistState();
     this.emitHud();
     return true;

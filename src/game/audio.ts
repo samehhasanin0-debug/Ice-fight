@@ -676,6 +676,99 @@ class ArcticAudio {
     this.playNoiseBurst(0.35, 1100, 0.12, 220);
   }
 
+  /**
+   * Synthesizes an urgent human panic scream (formant-filtered pitch sweep + vibrato + breath burst).
+   */
+  public playPanicScream(): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const dur = 0.96;
+
+    // Dual slightly detuned sawtooth oscillators simulating vocal cords under panic strain
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(410, now);
+    osc1.frequency.exponentialRampToValueAtTime(845, now + 0.16);
+    osc1.frequency.linearRampToValueAtTime(730, now + 0.48);
+    osc1.frequency.exponentialRampToValueAtTime(325, now + dur);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sawtooth';
+    osc2.frequency.setValueAtTime(418, now);
+    osc2.frequency.exponentialRampToValueAtTime(862, now + 0.16);
+    osc2.frequency.linearRampToValueAtTime(715, now + 0.48);
+    osc2.frequency.exponentialRampToValueAtTime(312, now + dur);
+
+    // Subtle frantic vibrato LFO
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(11.5, now);
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.setValueAtTime(18, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.frequency);
+    lfoGain.connect(osc2.frequency);
+
+    // Vocal tract "AAAH" formant filters (F1 + F2)
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.Q.value = 3.2;
+    f1.frequency.setValueAtTime(780, now);
+    f1.frequency.exponentialRampToValueAtTime(1250, now + 0.22);
+    f1.frequency.exponentialRampToValueAtTime(660, now + dur);
+
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.Q.value = 4.0;
+    f2.frequency.setValueAtTime(1600, now);
+    f2.frequency.exponentialRampToValueAtTime(2250, now + 0.2);
+    f2.frequency.exponentialRampToValueAtTime(1320, now + dur);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.001, now);
+    env.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    env.gain.setValueAtTime(0.22, now + 0.42);
+    env.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc1.connect(f1);
+    osc2.connect(f1);
+    osc1.connect(f2);
+    osc2.connect(f2);
+
+    const f2Gain = this.ctx.createGain();
+    f2Gain.gain.value = 0.65;
+    f1.connect(env);
+    f2.connect(f2Gain);
+    f2Gain.connect(env);
+    env.connect(this.ctx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+    lfo.start(now);
+    osc1.stop(now + dur + 0.04);
+    osc2.stop(now + dur + 0.04);
+    lfo.stop(now + dur + 0.04);
+
+    // Breathy rasp layer
+    if (this.noiseBuffer) {
+      const breath = this.ctx.createBufferSource();
+      breath.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1950, now);
+      bp.frequency.exponentialRampToValueAtTime(1150, now + dur);
+      bp.Q.value = 1.4;
+      const bg = this.ctx.createGain();
+      bg.gain.setValueAtTime(0.001, now);
+      bg.gain.linearRampToValueAtTime(0.11, now + 0.05);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.92);
+      breath.connect(bp);
+      bp.connect(bg);
+      bg.connect(this.ctx.destination);
+      breath.start(now, Math.random(), dur + 0.02);
+    }
+  }
+
   public startIntroScore(): void {
     this.unlock();
     this.stopIntroScore();

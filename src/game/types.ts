@@ -1,4 +1,54 @@
+export type Language = 'ar' | 'en';
+
 export type Gender = 'male' | 'female';
+
+export type FaceShapeId = 'oval' | 'square' | 'round' | 'sharp';
+
+export interface CharacterAppearance {
+  hairColor: string;
+  faceShape: FaceShapeId;
+  jacketColor: string;
+  bootColor: string;
+}
+
+export const DEFAULT_APPEARANCE: CharacterAppearance = {
+  hairColor: '#2a1e17',
+  faceShape: 'oval',
+  jacketColor: '#1e3f5a',
+  bootColor: '#4a311f',
+};
+
+export const HAIR_COLOR_OPTIONS: { id: string; label: string; hex: string }[] = [
+  { id: 'black', label: 'أسود', hex: '#1c1917' },
+  { id: 'brown', label: 'بني', hex: '#4a2e1d' },
+  { id: 'chestnut', label: 'كستنائي', hex: '#7c3f23' },
+  { id: 'blonde', label: 'أشقر', hex: '#d4a652' },
+  { id: 'silver', label: 'فضي', hex: '#cbd5e1' },
+];
+
+export const FACE_SHAPE_OPTIONS: { id: FaceShapeId; label: string }[] = [
+  { id: 'oval', label: 'بيضاوي' },
+  { id: 'square', label: 'مربع' },
+  { id: 'round', label: 'دائري' },
+  { id: 'sharp', label: 'حاد' },
+];
+
+export const JACKET_COLOR_OPTIONS: { id: string; label: string; hex: string }[] = [
+  { id: 'arcticBlue', label: 'أزرق قطبي', hex: '#1e3f5a' },
+  { id: 'ember', label: 'برتقالي', hex: '#b45309' },
+  { id: 'crimson', label: 'قرمزي', hex: '#9f1239' },
+  { id: 'forest', label: 'أخضر', hex: '#14532d' },
+  { id: 'teal', label: 'فيروزي', hex: '#0f766e' },
+  { id: 'slate', label: 'رمادي داكن', hex: '#334155' },
+];
+
+export const BOOT_COLOR_OPTIONS: { id: string; label: string; hex: string }[] = [
+  { id: 'leather', label: 'بني جلدي', hex: '#4a311f' },
+  { id: 'black', label: 'أسود', hex: '#18181b' },
+  { id: 'tan', label: 'عسلي', hex: '#854d27' },
+  { id: 'snow', label: 'رمادي ثلجي', hex: '#64748b' },
+  { id: 'burgundy', label: 'عنابي', hex: '#5b1f29' },
+];
 
 export type CameraMode = 'third' | 'first';
 
@@ -464,8 +514,10 @@ export interface HudSnapshot {
 }
 
 export interface PersistedProgress {
+  language?: Language;
   playerName: string;
   gender: Gender;
+  appearance: CharacterAppearance;
   highScore: number;
   highestLevel: number;
   totalCoins: number;
